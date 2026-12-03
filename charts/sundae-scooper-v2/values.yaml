@@ -70,8 +70,8 @@ image:
   # 404 as an image tag — and upstream's own README example (`:v0.6.0`) has the
   # same mistake, so following their docs gives ImagePullBackOff.
   #
-  #   tag: "0.7.2"   # verified newest in the registry, 2026-09-16
-  #                  # sha256:c74b697fc14bc53e979d0fa72b80dbb92dff0574794747bc87c716df484b18b4
+  #   tag: "0.8.0"   # verified newest in the registry, 2026-12-03
+  #                  # sha256:05812c00e1ad419783300801c79d75aa9ad3b8f96517dd1085f8e8d9baa5c725
   #
   # ⛔ AND 0.7.0 IS THE FLOOR IF YOUR KEY IS A cardano-cli ENVELOPE.
   # `normalize_secret_key_hex` — the function that accepts an envelope at all —
@@ -91,7 +91,7 @@ image:
   # `repository` instead: it renders valid YAML and poisons
   # `app.kubernetes.io/version`, because the version label is taken from `tag`.
   #
-  #   digest: "sha256:f05add4f88922e5475ba2c721526fd82bd8575453af7c538e82d8e3a2706e400"   # 0.7.2
+  #   digest: "sha256:05812c00e1ad419783300801c79d75aa9ad3b8f96517dd1085f8e8d9baa5c725"   # 0.8.0
   digest: ""
   pullPolicy: IfNotPresent
 
@@ -686,6 +686,9 @@ replicaCount: 1
 maintenance:
   enabled: false
   # Replaces the image ENTRYPOINT; the scooper's own args are dropped with it.
+  # Must be non-empty: an empty command would leave the ENTRYPOINT, i.e. the
+  # scooper, in place. The render fails instead. `enabled` must be a real
+  # boolean (a quoted "false" is refused rather than read as on).
   command: ["/bin/sh", "-c", "sleep infinity"]
 
 extraArgs: []

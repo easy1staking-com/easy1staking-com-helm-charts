@@ -78,7 +78,15 @@
 {{- if not (has (toString $replicas) (list "0" "1")) -}}
 {{- fail (printf "sundae-scooper-v2: replicaCount must be 0 or 1, got %v. A scooper signs from one key and indexes into one SQLite file: two replicas race each other and every losing scoop is a wasted fee. Use 0 to stop it, or maintenance.enabled to keep the pod for exec access." $replicas) -}}
 {{- end -}}
-{{- $maint := (.Values.maintenance | default dict).enabled -}}
+{{- $maintCfg := .Values.maintenance | default dict -}}
+{{- $maintRaw := toString $maintCfg.enabled -}}
+{{- if not (has $maintRaw (list "true" "false" "<nil>")) -}}
+{{- fail (printf "sundae-scooper-v2: maintenance.enabled must be true or false, got %q." $maintRaw) -}}
+{{- end -}}
+{{- $maint := eq $maintRaw "true" -}}
+{{- if and $maint (empty $maintCfg.command) -}}
+{{- fail "sundae-scooper-v2: maintenance.enabled is set but maintenance.command is empty. An empty command does not override the ENTRYPOINT, so the scooper itself would start, with its probes off. Leave command at its default or give one." -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
