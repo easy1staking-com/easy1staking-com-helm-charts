@@ -70,8 +70,8 @@ image:
   # 404 as an image tag — and upstream's own README example (`:v0.6.0`) has the
   # same mistake, so following their docs gives ImagePullBackOff.
   #
-  #   tag: "0.7.2"   # verified newest in the registry, 2026-09-16
-  #                  # sha256:c74b697fc14bc53e979d0fa72b80dbb92dff0574794747bc87c716df484b18b4
+  #   tag: "0.8.0"   # verified newest in the registry, 2026-12-03
+  #                  # sha256:05812c00e1ad419783300801c79d75aa9ad3b8f96517dd1085f8e8d9baa5c725
   #
   # ⛔ AND 0.7.0 IS THE FLOOR IF YOUR KEY IS A cardano-cli ENVELOPE.
   # `normalize_secret_key_hex` — the function that accepts an envelope at all —
@@ -91,7 +91,7 @@ image:
   # `repository` instead: it renders valid YAML and poisons
   # `app.kubernetes.io/version`, because the version label is taken from `tag`.
   #
-  #   digest: "sha256:f05add4f88922e5475ba2c721526fd82bd8575453af7c538e82d8e3a2706e400"   # 0.7.2
+  #   digest: "sha256:05812c00e1ad419783300801c79d75aa9ad3b8f96517dd1085f8e8d9baa5c725"   # 0.8.0
   digest: ""
   pullPolicy: IfNotPresent
 
@@ -653,6 +653,43 @@ probes:
     periodSeconds: 10
     # 10s x 180 = 30 minutes. A cold index rebuilds from chain.
     failureThreshold: 180
+
+# ── Stopping it ──────────────────────────────────────────────────────────────
+#
+# Two ways, for two different jobs. Both are values, so Argo CD keeps them: a
+# hand `kubectl scale` or `kubectl edit` is reverted by auto-sync within minutes.
+#
+# ⛔ replicaCount IS 0 OR 1 AND NOTHING ELSE — the chart refuses 2+ at render. A
+# scooper signs from one key and indexes into one SQLite file; a second replica is
+# not more capacity, it is a second scooper racing the first and paying a fee for
+# every scoop it loses.
+#
+# 0 STOPS IT OUTRIGHT: no pod. The data volume stays (a StatefulSet never deletes
+# its claims), but nothing mounts it, so you cannot reach the database either.
+replicaCount: 1
+
+# Maintenance mode: the pod runs `sleep infinity` instead of the scooper. It stays
+# Running with the data volume, the config and the key mounted, so you can
+# `kubectl exec` in and work on the database — move the SQLite file away before a
+# replay (docs/operators.md upstream, "Recover a scooper" and every release that
+# adds a module), copy it out, inspect it — with the scooper certainly not
+# indexing, signing or submitting.
+#
+# ⛔ IT ALSO DROPS BOTH PROBES, AND THAT IS THE POINT, NOT A SIDE EFFECT. Nothing
+# answers /health while the container sleeps; with the probes in place the
+# 30-minute startup budget would let the pod look fine and then restart it under
+# you mid-operation.
+#
+# ⚠ The ServiceMonitor still points at the pod, so its scrape fails while this is
+# on: expect a target-down alert for the duration. The socat sidecar keeps running;
+# it holds no state and signs nothing.
+maintenance:
+  enabled: false
+  # Replaces the image ENTRYPOINT; the scooper's own args are dropped with it.
+  # Must be non-empty: an empty command would leave the ENTRYPOINT, i.e. the
+  # scooper, in place. The render fails instead. `enabled` must be a real
+  # boolean (a quoted "false" is refused rather than read as on).
+  command: ["/bin/sh", "-c", "sleep infinity"]
 
 extraArgs: []
 

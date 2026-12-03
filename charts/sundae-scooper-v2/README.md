@@ -728,9 +728,10 @@ one more, and the fix is to omit the block rather than to fill it in.
 
 ## Single replica
 
-`replicas: 1`, hardcoded, no `replicaCount`. A scooper signs from one key: two
-replicas race the same SQLite index and build competing scoops from the same pool
-state, and a losing scoop is a wasted fee rather than a no-op. ⚠ With one
+`replicaCount` is 0 or 1, and the chart refuses anything else at render. A scooper
+signs from one key: two replicas race the same SQLite index and build competing
+scoops from the same pool state, and a losing scoop is a wasted fee rather than a
+no-op. (Until 0.1.0-alpha.6 `replicas: 1` was hardcoded, with no value to stop it.) ⚠ With one
 replica, no upgrade fails safely — the old pod is gone before the new one starts.
 That comes from the StatefulSet's fixed, namespace-unique pod name, not from
 `podManagementPolicy`.
@@ -745,3 +746,36 @@ documentation. After reverting, delete the pod with
 `kubectl delete pod <fullname>-0`; the StatefulSet recreates it from the
 reverted template. Delete it normally, never with `--force`: a force-deleted pod
 can overlap its replacement, and two scoopers must not.
+
+## Stopping it: `replicaCount: 0` or `maintenance.enabled`
+
+Both are values, so Argo CD keeps them; a hand `kubectl scale` is reverted by
+auto-sync.
+
+| | Pod | Scooper | Data volume | Use it to |
+|---|---|---|---|---|
+| `replicaCount: 0` | none | stopped | kept, unmounted | stop scooping, nothing else |
+| `maintenance.enabled: true` | Running, `sleep infinity` | not started | mounted | work on the database with `kubectl exec` |
+
+Maintenance mode replaces the image entrypoint with `maintenance.command` and drops
+the scooper's args, so nothing of the scooper starts. It also drops **both
+probes**: nothing answers `/health` while the container sleeps, and with the probes
+in place the 30-minute startup budget would let the pod look fine and then restart
+it mid-operation. The ServiceMonitor's scrape fails while it is on, so expect a
+target-down alert.
+
+### A replay on an empty database
+
+Upstream's procedure for a release that adds a module, and for recovery
+(`docs/operators.md`): stop the scooper, delete the database file, start it.
+
+1. `maintenance.enabled: true` (with the new image and config, if that is the
+   reason) and let Argo sync.
+2. `kubectl exec <fullname>-0 -c scooper -- mv <sqliteFilename> <sqliteFilename>.old`
+   (move, not delete, so a rollback keeps the old index).
+3. `maintenance.enabled: false`. The scooper replays from
+   `protocol.v4.starting-point`.
+
+A new `config.overlay.sqliteFilename` gets the same empty database without the exec
+step, and keeps the old file for a rollback.
+

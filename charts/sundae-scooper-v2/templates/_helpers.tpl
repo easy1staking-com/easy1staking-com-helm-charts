@@ -33,7 +33,7 @@ reason to pin is the ordinary one: `latest` and `main` both move, and you want t
 know what you are running.
 */}}
 {{- define "sundae-scooper-v2.imageTag" -}}
-{{- required "sundae-scooper-v2: image.tag is REQUIRED and has no default. Upstream publishes to ghcr.io/sundaeswap-finance/scooper-v2 with NO `v` prefix — `0.7.2`, not `v0.7.2` (that is the git release tag and a 404 as an image tag; upstream's README example gets this wrong). Newest verified 2026-09-16: 0.7.2." .Values.image.tag -}}
+{{- required "sundae-scooper-v2: image.tag is REQUIRED and has no default. Upstream publishes to ghcr.io/sundaeswap-finance/scooper-v2 with NO `v` prefix — `0.8.0`, not `v0.8.0` (that is the git release tag and a 404 as an image tag; upstream's README example gets this wrong). Newest verified 2026-12-03: 0.8.0." .Values.image.tag -}}
 {{- end }}
 
 {{/*
