@@ -12,7 +12,7 @@ image:
   repository: ghcr.io/pragma-org/amaru
   pullPolicy: IfNotPresent
   # Overrides the image tag, whose default is the chart appVersion.
-  # Pin a release tag (e.g. v10.11.20261112); ":latest" is a nightly build.
+  # Pin a release tag (e.g. v10.11.20261127); ":latest" is a nightly build.
   tag: ""
 
 # Target network: mainnet | preprod | preview.
@@ -125,8 +125,8 @@ config:
   # that produces unreadable logs, so it is disabled here. Leave this true.
   noTui: true
 
-  # Chain database schema is version 6 at both v10.11.20260820 and
-  # v10.11.20261112, so upgrading between those two needs no migration. Version 5
+  # Chain database schema is version 6 at v10.11.20260820, v10.11.20261112 and
+  # v10.11.20261127, so upgrading between those needs no migration. Version 5
   # databases migrate automatically only when this is enabled
   # (--db-chain-automatic-migration); anything older must be rebuilt from a
   # bootstrap snapshot (delete the PVC and re-bootstrap).

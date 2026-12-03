@@ -4,7 +4,7 @@ Helm chart for [Amaru](https://github.com/pragma-org/amaru), the Rust Cardano no
 by pragma. This chart deploys one or more **relays**, and optionally **block
 producers** (see *Block producer*).
 
-Image: `ghcr.io/pragma-org/amaru` · `v10.11.20261112`. Measured against that
+Image: `ghcr.io/pragma-org/amaru` · `v10.11.20261127`. Measured against that
 image: it parses every `node run` argv this chart renders up to its database
 check, and accepts the rendered bootstrap and Mithril flags. No node has been run
 to tip on it by this chart.
@@ -57,6 +57,29 @@ helm install amaru ./charts/amaru -f ./charts/amaru/values-mainnet.yaml
 
 The chart renders a complete working relay out of the box. Switching network is
 only the `network` value; the three presets contain nothing else.
+
+## Upgrading to 0.0.1-alpha.25: image only
+
+`0.0.1-alpha.25` changes only the default image, from `v10.11.20261112` to
+`v10.11.20261127`. Nothing the chart renders changes:
+- **Flags and variables:** `node run --help` lists the same flags and `AMARU_*`
+  variables on both images, and `node bootstrap --help` and `mithril --help` are
+  byte-identical.
+- **Database:** the chain database stays at version 6, so no migration is needed.
+
+What the image brings, from upstream's `CHANGELOG.md`:
+- **Mempool:** validation now carries each accepted transaction's ledger state
+  into the next one. Two transactions spending the same input are no longer both
+  admitted, and chains of dependent transactions are now accepted. Before this, a
+  block producer could put both conflicting transactions into one block.
+- **KES metric:** only block producers export
+  `cardano_node_metrics_currentKESPeriod_int`.
+- **New metrics:** fork, duplex-connection and block-propagation metrics under the
+  cardano-node names.
+- **Submit API:** returns 413 for a body over 64 KiB, 400 for trailing CBOR, and
+  503 once the node has stopped.
+
+The pod template's image changes, so each node's pod restarts once on sync.
 
 ## Upgrading to 0.0.1-alpha.24: one-time selector migration
 
@@ -480,9 +503,9 @@ past block 4,588,007.
 > rejected by the API server. Resizing means deleting the StatefulSet
 > (`--cascade=orphan` keeps the pods) and re-applying, or replacing the PVC.
 
-**Chain database v6.** The chain database schema is version 6 at both
-`v10.11.20260820` and `v10.11.20261112`, so upgrading between those two needs no
-chain-DB migration. Version 5 databases migrate automatically **only** with
+**Chain database v6.** The chain database schema is version 6 at
+`v10.11.20260820`, `v10.11.20261112` and `v10.11.20261127` (`CHAIN_DB_VERSION` in
+`amaru-stores`), so upgrading between those needs no chain-DB migration. Version 5 databases migrate automatically **only** with
 `config.migrateChainDb: true` (`--db-chain-automatic-migration`). Anything older
 must be rebuilt: delete the PVC and let the init container bootstrap again.
 
