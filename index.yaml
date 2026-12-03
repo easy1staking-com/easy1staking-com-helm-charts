@@ -1480,6 +1480,16 @@ entries:
     version: 0.0.1-alpha2
   sundae-scooper-v2:
   - apiVersion: v2
+    appVersion: 0.8.0
+    created: "2026-12-03T11:04:07.428889725Z"
+    description: SundaeSwap scooper v2 — produces the scoops that execute v4 DEX swaps
+    digest: e331fc9f938ce26daff825b45a0e2e3fbd60a21720dc382221c51907c89b4af7
+    name: sundae-scooper-v2
+    type: application
+    urls:
+    - https://github.com/easy1staking-com/easy1staking-com-helm-charts/releases/download/sundae-scooper-v2-0.1.0-alpha.6/sundae-scooper-v2-0.1.0-alpha.6.tgz
+    version: 0.1.0-alpha.6
+  - apiVersion: v2
     appVersion: 0.7.2
     created: "2026-11-19T15:13:51.245777832Z"
     description: SundaeSwap scooper v2 — produces the scoops that execute v4 DEX swaps
@@ -1529,4 +1539,4 @@ entries:
     urls:
     - https://github.com/easy1staking-com/easy1staking-com-helm-charts/releases/download/sundae-scooper-v2-0.1.0-alpha.1/sundae-scooper-v2-0.1.0-alpha.1.tgz
     version: 0.1.0-alpha.1
-generated: "2026-11-24T00:10:46.704741424Z"
+generated: "2026-12-03T11:04:07.429156863Z"
