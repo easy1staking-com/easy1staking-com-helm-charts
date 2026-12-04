@@ -1,0 +1,40 @@
+{{- if and .Values.monitoring.enabled .Values.monitoring.alerting.enabled }}
+{{- $sel := printf "service=%q,namespace=%q" (include "kupo.fullname" .) .Release.Namespace }}
+{{- $td := include "kupo.tipDrift" . | fromJson }}
+{{- $tip := printf "time() - (kupo_most_recent_node_tip{%s} - %s + %s)" $sel $td.numByronSlots $td.shelleyFirstSlotTimestamp }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "kupo.fullname" . }}
+  labels:
+    {{- include "kupo.labels" . | nindent 4 }}
+    release: {{ .Values.monitoring.releaseName }}
+spec:
+  groups:
+    - name: {{ include "kupo.fullname" . }}
+      rules:
+        # Seconds the node tip lags wall-clock time (slot -> time from the network's constants).
+        - record: kupo_tip_slot_drift
+          expr: {{ $tip | quote }}
+        - alert: KupoDisconnected
+          expr: {{ printf "kupo_connection_status{%s} == 0" $sel | quote }}
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Kupo {{ include "kupo.fullname" . }} is disconnected from its chain source."
+        - alert: KupoStalled
+          expr: {{ printf "kupo_seconds_since_last_block{%s} > %v" $sel .Values.monitoring.alerting.stalledSeconds | quote }}
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Kupo {{ include "kupo.fullname" . }} has seen no block for more than {{ .Values.monitoring.alerting.stalledSeconds }} s."
+        - alert: KupoTipDriftAlert
+          expr: {{ printf "%s > %v" $tip .Values.monitoring.alerting.tipDriftSeconds | quote }}
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Kupo {{ include "kupo.fullname" . }}'s node tip lags wall-clock time by more than {{ .Values.monitoring.alerting.tipDriftSeconds }} s."
+{{- end }}

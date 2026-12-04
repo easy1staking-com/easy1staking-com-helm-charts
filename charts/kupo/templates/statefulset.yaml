@@ -1,3 +1,4 @@
+{{- include "kupo.validate" . }}
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -30,15 +31,14 @@ spec:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       {{- if not .Values.ogmios.enabled }}
       initContainers:
+        # The node config ships inside the pinned cardano-node image; copy it, no network needed.
         - name: configure
-          command: [ "sh", "/configmap/init.sh" ]
-          image: bitnami/git
+          image: "{{ .Values.cardano.node.image.repository }}:{{ .Values.cardano.node.image.tag }}"
           imagePullPolicy: IfNotPresent
+          command: [ "sh", "-c", "cp /opt/cardano/config/{{ .Values.network }}/*.json /config/" ]
           volumeMounts:
-            - name: cardano-node-configmap
+            - name: node-config
               mountPath: /config
-            - name: kupo-configmap
-              mountPath: /configmap
       {{- end }}
       containers:
         - name: {{ .Chart.Name }}
@@ -86,25 +86,63 @@ spec:
               value: "/db"
             - name: KUPO_PORT
               value: {{ .Values.service.port | quote }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           ports:
             - name: http
               containerPort: {{ .Values.service.port }}
               protocol: TCP
+          {{- $sleep := .Values.sleep | default false }}
+          {{- if and .Values.startupProbe.enabled (not $sleep) }}
+          # Any HTTP response at all, whatever the status: a kupo disconnected at boot answers 503.
+          startupProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - |
+                  r=$(printf 'GET /health HTTP/1.0\r\n\r\n' | nc -w 5 127.0.0.1 {{ int .Values.service.port }})
+                  [ -n "$r" ]
+            {{- include "kupo.probeTimings" .Values.startupProbe | trim | nindent 12 }}
+          {{- end }}
+          {{- if and .Values.livenessProbe.enabled (not $sleep) }}
+          # Fails only on no HTTP response within 5 s, or connected (status exactly 1) with no block
+          # for more than maxSecondsSinceLastBlock. Disconnected never restarts; anything it cannot
+          # parse passes (fail open). nc, not wget: busybox wget prints no body on a non-2xx.
           livenessProbe:
-            {{- toYaml .Values.livenessProbe | nindent 12 }}
+            exec:
+              command:
+                - sh
+                - -c
+                - |
+                  r=$(printf 'GET /health HTTP/1.0\r\nAccept: text/plain\r\n\r\n' | nc -w 5 127.0.0.1 {{ int .Values.service.port }})
+                  [ -n "$r" ] || exit 1
+                  printf '%s\n' "$r" | tr -d '\r' | awk -v max={{ include "kupo.maxSecondsSinceLastBlock" . }} '
+                    $1 == "kupo_connection_status" { c = $2 }
+                    $1 == "kupo_seconds_since_last_block" { s = $2 }
+                    END {
+                      if (c != "" && c + 0 == 1 && s ~ /^[0-9]+(\.[0-9]*)?([eE][+-]?[0-9]+)?$/ && s + 0 > max) exit 1
+                      exit 0
+                    }'
+            {{- include "kupo.probeTimings" .Values.livenessProbe | trim | nindent 12 }}
+          {{- end }}
+          {{- if and .Values.readinessProbe.enabled (not $sleep) }}
           readinessProbe:
-            {{- toYaml .Values.readinessProbe | nindent 12 }}
+            httpGet:
+              path: /health
+              port: http
+            {{- include "kupo.probeTimings" .Values.readinessProbe | trim | nindent 12 }}
+          {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
             {{- if not .Values.ogmios.enabled }}
             - mountPath: /node-ipc
               name: node-ipc
-            - name: cardano-node-configmap
+            - name: node-config
               mountPath: /config
-            - name: kupo-configmap
-              mountPath: /configmap
             {{- end }}
             - name: {{ include "kupo.fullname" . }}-db
               mountPath: /db
@@ -127,11 +165,8 @@ spec:
         {{- if not .Values.ogmios.enabled }}
         - name: node-ipc
           emptyDir: {}
-        - name: cardano-node-configmap
+        - name: node-config
           emptyDir: {}
-        - name: kupo-configmap
-          configMap:
-            name: {{ include "kupo.fullname" . }}
         {{- end }}
       {{- with .Values.volumes }}
         {{- toYaml . | nindent 8 }}

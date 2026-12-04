@@ -1,0 +1,21 @@
+{{- /* A separate Service because a headless Service cannot be a NodePort. No scrape label: the ServiceMonitor selects the governing Service only. */}}
+{{- if ne .Values.service.type "ClusterIP" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "kupo.fullname" . }}-ext
+  labels:
+    {{- include "kupo.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.service.type }}
+  ports:
+    - name: http
+      port: {{ .Values.service.port }}
+      targetPort: http
+      protocol: TCP
+      {{- if .Values.service.nodePort }}
+      nodePort: {{ .Values.service.nodePort }}
+      {{- end }}
+  selector:
+    {{- include "kupo.selectorLabels" . | nindent 4 }}
+{{- end }}
