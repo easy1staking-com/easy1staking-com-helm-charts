@@ -269,6 +269,15 @@ nodes:
     # per relay when running several on the same host (30000, 30001, ...).
     nodePort: 30000
 
+    # externalTrafficPolicy: Local   # Cluster | Local, on the -ext Service only.
+    #   Unset renders nothing: Kubernetes' default, Cluster, SNATs every inbound
+    #   peer to the node's address, so Amaru sees all of them as one host. Local
+    #   keeps the peer's real source address. On a multi-node cluster, Local drops
+    #   traffic that reaches a node not running this pod. It covers every port on
+    #   -ext: the node port, and the submit-api port when submitApiNodePort is set.
+    #   Anything other than Cluster or Local, or setting it on an entry with no
+    #   nodePort (no -ext; always the case on a block producer), fails the render.
+
     # storageClassName: local-path
     # resources: {}          # overrides the chart-level resources
     # repository / imageTag  # overrides the chart-level image
