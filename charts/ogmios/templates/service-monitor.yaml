@@ -1,5 +1,4 @@
-{{ if .Values.monitoring.enabled }}
----
+{{- if .Values.monitoring.enabled }}
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
@@ -9,12 +8,13 @@ metadata:
     release: {{ .Values.monitoring.releaseName }}
 spec:
   endpoints:
-    - path: /metrics
-      port: {{ .Values.service.port | quote }}
+    - port: http
+      path: /metrics
   namespaceSelector:
     matchNames:
       - {{ .Release.Namespace }}
   selector:
     matchLabels:
-      {{- include "ogmios.labels" . | nindent 4 }}
-{{ end }}
+      {{- include "ogmios.selectorLabels" . | nindent 6 }}
+      ogmios/scrape: "true"
+{{- end }}

@@ -1,0 +1,33 @@
+{{- if and .Values.monitoring.enabled .Values.monitoring.alerting.enabled }}
+{{- $sel := include "ogmios.metricSelector" . }}
+{{- $drift := include "ogmios.tipDrift" . }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "ogmios.fullname" . }}
+  labels:
+    {{- include "ogmios.labels" . | nindent 4 }}
+    release: {{ .Values.monitoring.releaseName }}
+spec:
+  groups:
+    - name: {{ include "ogmios.fullname" . }}
+      rules:
+        - record: ogmios_tip_slot_drift
+          expr: {{ $drift | quote }}
+        - alert: OgmiosDisconnected
+          expr: {{ printf "ogmios_connected%s == 0" $sel | quote }}
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: Ogmios is not connected to its node
+            description: {{ printf "%s in %s has reported ogmios_connected 0 for 5 minutes." (include "ogmios.fullname" .) .Release.Namespace | quote }}
+        - alert: OgmiosTipDriftAlert
+          expr: {{ printf "%s > %v" $drift (toString .Values.monitoring.alerting.tipDriftSeconds) | quote }}
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: Ogmios tip is behind wall-clock time
+            description: {{ printf "%s in %s: the tip has lagged wall-clock time by more than %s seconds for 5 minutes." (include "ogmios.fullname" .) .Release.Namespace (toString .Values.monitoring.alerting.tipDriftSeconds) | quote }}
+{{- end }}

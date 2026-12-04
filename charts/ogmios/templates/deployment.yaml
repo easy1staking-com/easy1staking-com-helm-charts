@@ -1,3 +1,4 @@
+{{- include "ogmios.validate" . }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -33,7 +34,7 @@ spec:
         - name: {{ .Chart.Name }}
           env:
           - name: NODE_CONFIG_PATH
-            value: {{ .Values.nodeConfigPath }}
+            value: {{ .Values.nodeConfigPath | default (printf "/config/%s/cardano-node/config.json" .Values.network) | quote }}
           - name: LISTEN_HOST
             value: "0.0.0.0"
           - name: LISTEN_PORT
@@ -42,6 +43,9 @@ spec:
             value: {{ .Values.nodeSocketPath }}
           - name: LOG_LEVEL
             value: {{ .Values.logLevel }}
+          {{- with .Values.extraEnv }}
+          {{- toYaml . | nindent 10 }}
+          {{- end }}
           {{- if .Values.extraParams.enabled | default false }}
           command: ["sh", "-xc", "ogmios --node-socket ${NODE_SOCKET_PATH} --host ${LISTEN_HOST} --port ${LISTEN_PORT} --log-level ${LOG_LEVEL} --node-config ${NODE_CONFIG_PATH} --include-transaction-cbor --metadata-detailed-schema"]
           {{- else }}
@@ -55,10 +59,49 @@ spec:
             - name: http
               containerPort: {{ .Values.service.port }}
               protocol: TCP
+          {{- /* Startup: ogmios answers HTTP at all, on any status (v7 answers 500 while disconnected). */}}
+          {{- if .Values.startupProbe.enabled }}
+          startupProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - |
+                  r=$(printf 'GET /health HTTP/1.0\r\n\r\n' | nc -w 5 127.0.0.1 {{ .Values.service.port }})
+                  [ -n "$r" ]
+            {{- include "ogmios.probeTimings" .Values.startupProbe | nindent 12 }}
+          {{- end }}
+          {{- /*
+          Liveness reads /health on any status (raw HTTP/1.0 over nc, since busybox wget prints no
+          body on a non-2xx) and fails on: no response, connectionStatus "disconnected", a null
+          lastTipUpdate, or one older than maxTipAgeSeconds. Anything unparseable fails open.
+          maxTipAgeSeconds is validated as a positive integer in ogmios.validate before it lands here.
+          */}}
+          {{- if .Values.livenessProbe.enabled }}
           livenessProbe:
-            {{- toYaml .Values.livenessProbe | nindent 12 }}
+            exec:
+              command:
+                - sh
+                - -c
+                - |
+                  r=$(printf 'GET /health HTTP/1.0\r\n\r\n' | nc -w 5 127.0.0.1 {{ .Values.service.port }})
+                  [ -n "$r" ] || exit 1
+                  b=$(printf '%s' "$r" | tr -d '\r\n')
+                  echo "$b" | grep -q '"connectionStatus" *: *"disconnected"' && exit 1
+                  echo "$b" | grep -q '"lastTipUpdate" *: *null' && exit 1
+                  t=$(echo "$b" | sed -n 's/.*"lastTipUpdate" *: *"\([0-9]\{4\}-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]\)[^"]*".*/\1/p')
+                  [ -n "$t" ] || exit 0
+                  e=$(date -u -D '%Y-%m-%dT%H:%M:%S' -d "$t" +%s 2>/dev/null) || exit 0
+                  [ $(( $(date -u +%s) - e )) -le {{ toString .Values.livenessProbe.maxTipAgeSeconds }} ]
+            {{- include "ogmios.probeTimings" .Values.livenessProbe | nindent 12 }}
+          {{- end }}
+          {{- if .Values.readinessProbe.enabled }}
           readinessProbe:
-            {{- toYaml .Values.readinessProbe | nindent 12 }}
+            httpGet:
+              path: /health
+              port: http
+            {{- include "ogmios.probeTimings" .Values.readinessProbe | nindent 12 }}
+          {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           {{- with .Values.volumeMounts }}
