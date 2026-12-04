@@ -1,0 +1,22 @@
+{{- if .Values.monitoring.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "kupo.fullname" . }}
+  labels:
+    {{- include "kupo.labels" . | nindent 4 }}
+    release: {{ .Values.monitoring.releaseName }}
+spec:
+  endpoints:
+    - port: http
+      path: /health
+  namespaceSelector:
+    matchNames:
+      - {{ .Release.Namespace }}
+  selector:
+    # Selector labels, not the full labels (those carry the chart version), plus the scrape label
+    # that only the headless governing Service has.
+    matchLabels:
+      {{- include "kupo.selectorLabels" . | nindent 6 }}
+      kupo/scrape: "true"
+{{- end }}

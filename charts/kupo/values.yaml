@@ -29,11 +29,15 @@ securityContext: {}
   # runAsUser: 1000
 
 service:
+  # ClusterIP | NodePort | LoadBalancer.
+  # The governing Service <fullname> is always headless (clusterIP: None).
+  # ClusterIP renders only that one; NodePort or LoadBalancer adds a second
+  # Service, <fullname>-ext, of that type.
   type: ClusterIP
   port: 1442
-  # nodePort pins the node port when service.type is NodePort or LoadBalancer
-  # (valid range: 30000-32767). Empty lets Kubernetes pick a port. It is refused
-  # with service.type ClusterIP, which has no node port.
+  # nodePort pins the -ext Service's node port when service.type is NodePort or
+  # LoadBalancer (valid range: 30000-32767). Empty lets Kubernetes pick a port.
+  # It is refused with service.type ClusterIP, which has no node port.
   # Kupo has no authentication: a node port is open on every node's interfaces.
   nodePort: ""
 
@@ -65,14 +69,38 @@ resources: {}
   #   cpu: 100m
   #   memory: 128Mi
 
+# Probes. The chart sets every handler itself: an httpGet, exec, tcpSocket or
+# grpc key under any of these three is refused. Only `enabled` and the timings
+# are values. No probe renders when `sleep` is set.
+#
+# Startup: kupo answers HTTP on /health at all, with any status. A kupo that is
+# disconnected at boot answers 503; accepting it keeps the 2 h budget below from
+# restarting a kupo whose upstream is merely down.
+startupProbe:
+  enabled: true
+  periodSeconds: 10
+  timeoutSeconds: 10
+  failureThreshold: 720
+# Liveness fails only when kupo does not answer HTTP within 5 s, or when it is
+# connected (kupo_connection_status 1) and has seen no block for more than
+# maxSecondsSinceLastBlock seconds. A disconnect never restarts kupo: it makes
+# the pod not-ready and raises KupoDisconnected instead. A missing or
+# unparseable metric fails open (passes), so a change in kupo's /health format
+# disables the check rather than crash-looping the pod; enabled: false is the
+# quick off.
 livenessProbe:
-  httpGet:
-    path: /health
-    port: http
+  enabled: true
+  # Must be a positive integer (it is substituted into the probe's shell script).
+  maxSecondsSinceLastBlock: 600
+  periodSeconds: 30
+  timeoutSeconds: 10
+  failureThreshold: 10
+# Readiness: httpGet /health, which kupo answers 2xx only while connected.
 readinessProbe:
-  httpGet:
-    path: /health
-    port: http
+  enabled: true
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 3
 
 # Additional volumes on the output Deployment definition.
 volumes: []
@@ -95,6 +123,10 @@ affinity: {}
 
 ## App Config
 
+# mainnet | preprod | preview (anything else, empty included, is refused).
+# Selects the node config copied in node mode and the tip-drift alert numbers.
+network: mainnet
+
 # Kupo can source the chain either directly from a cardano-node (default) or
 # from an Ogmios instance. The two modes are mutually exclusive; node mode takes
 # priority and is used unless ogmios.enabled is set to true.
@@ -116,8 +148,40 @@ socat:
 
 volumeSize: 20Gi
 
+# --defer-db-indexes: for an initial sync only. Without it the indexes are
+# built on the first start, so leave this false on a synced database.
+deferDbIndexes: false
+# --prune-utxo: drop spent outputs instead of keeping the history.
+pruneUtxo: false
+# --since: the point kupo starts indexing from.
+since: origin
+# Kupo match patterns, passed as-is. Empty means --match '*' (everything).
+matches: []
+
+# Node mode only: the configure init container copies
+# /opt/cardano/config/<network>/*.json from this image into /config.
 cardano:
   node:
     image:
       repository: ghcr.io/intersectmbo/cardano-node
-      tag: 9.1.1
+      tag: "11.1.3"
+
+# Extra env on the kupo container, e.g. KUPO_INDEX_*.
+extraEnv: []
+
+# ServiceMonitor for kube-prometheus-stack; it scrapes /health on the headless
+# governing Service only. releaseName is its `release` label.
+monitoring:
+  enabled: true
+  releaseName: kube-prometheus-stack
+  # PrometheusRule: KupoDisconnected, KupoStalled and KupoTipDriftAlert.
+  alerting:
+    enabled: false
+    # KupoStalled: seconds since the last block above which it fires.
+    stalledSeconds: 600
+    # KupoTipDriftAlert: seconds the node tip may lag wall-clock time.
+    tipDriftSeconds: 60
+    # Slot-to-time constants. Empty means derived from network.
+    tipDrift:
+      numByronSlots: ""
+      shelleyFirstSlotTimestamp: ""
