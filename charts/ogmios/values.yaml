@@ -29,9 +29,13 @@ securityContext: {}
   # runAsUser: 1000
 
 service:
+  # ClusterIP | NodePort | LoadBalancer. Anything else is refused.
   type: ClusterIP
   port: 1337
-  # nodePort: Set this when service.type is NodePort (valid range: 30000-32767)
+  # nodePort pins the node port when service.type is NodePort or LoadBalancer
+  # (valid range: 30000-32767). Empty lets Kubernetes pick a port. It is refused
+  # with service.type ClusterIP, which has no node port.
+  # Ogmios has no authentication: a node port is open on every node's interfaces.
   nodePort: ""
 
 ingress:
@@ -62,14 +66,38 @@ resources: {}
   #   cpu: 100m
   #   memory: 128Mi
 
+## Probes. The chart sets every handler: an httpGet, exec, tcpSocket or grpc key
+## under any of these three is refused. Only `enabled` and the timings are values.
+
+## Startup passes as soon as ogmios answers HTTP on /health at all, whatever the
+## status: v7 answers 500 while it is not connected to a node, and that is still
+## a running ogmios. 60 x 10s gives it ten minutes to come up.
+startupProbe:
+  enabled: true
+  periodSeconds: 10
+  timeoutSeconds: 10
+  failureThreshold: 60
+
+## Liveness reads /health on any status and fails when there is no HTTP response,
+## when connectionStatus is "disconnected", or when lastTipUpdate is null or older
+## than maxTipAgeSeconds. Anything it cannot parse (a missing field, a body that is
+## not the expected JSON, a timestamp date refuses) fails open: the probe passes.
+## A disconnect therefore restarts ogmios; set enabled: false to turn it off.
 livenessProbe:
-  httpGet:
-    path: /
-    port: http
+  enabled: true
+  # Seconds since the last tip update before ogmios counts as stuck. Must be a
+  # positive integer; anything else is refused.
+  maxTipAgeSeconds: 600
+  periodSeconds: 30
+  timeoutSeconds: 10
+  failureThreshold: 10
+
+## Readiness is an httpGet on /health: ready while ogmios answers 2xx/3xx.
 readinessProbe:
-  httpGet:
-    path: /
-    port: http
+  enabled: true
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 3
 
 autoscaling:
   enabled: false
@@ -96,7 +124,12 @@ affinity: {}
 
 ## App Configuration
 
-## Path to the Cardano Node Config file eg "/config/mainnet/cardano-node/config.json"
+## mainnet | preprod | preview (anything else, empty included, is refused). Picks
+## /config/<network>/cardano-node/config.json from the image and the tip-drift
+## numbers of the alerts.
+network: mainnet
+
+## A non-empty path overrides the network-derived node config path.
 nodeConfigPath: ""
 
 ## Path to the socket file
@@ -110,10 +143,25 @@ socat:
 extraParams:
   enabled: false
 
+## Extra environment variables, appended to the ogmios container's env.
+extraEnv: []
+
 monitoring:
-  enabled: false
+  ## A ServiceMonitor scraping /metrics on the `http` port. Needs the
+  ## kube-prometheus-stack CRDs.
+  enabled: true
   ## Name of the prometheus stack that acts as a selector
   releaseName: kube-prometheus-stack
+  ## A PrometheusRule with OgmiosDisconnected and OgmiosTipDriftAlert. Only
+  ## rendered when monitoring.enabled is true too.
+  alerting:
+    enabled: false
+    ## Seconds the tip may lag wall-clock time before OgmiosTipDriftAlert fires.
+    tipDriftSeconds: 60
+    ## Slot-to-time numbers. Empty derives them from network; a non-empty value wins.
+    tipDrift:
+      numByronSlots: ""
+      shelleyFirstSlotTimestamp: ""
 
 ## Log Level
-logLevel: Debug
+logLevel: info
