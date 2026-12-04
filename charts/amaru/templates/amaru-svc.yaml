@@ -4,6 +4,20 @@
 {{- $submitApi := $.Values.config.submitApi | default dict }}
 {{- $isBp := eq (toString $attributes.type) "block-producer" }}
 {{- /*
+  externalTrafficPolicy applies to -ext only, so it is refused where there is
+  no -ext rather than dropped: a Local that silently did nothing would leave
+  every inbound peer SNATed to the node's address while the values claim
+  otherwise. Unset or empty renders nothing (Kubernetes' default, Cluster).
+*/ -}}
+{{- with $attributes.externalTrafficPolicy }}
+{{- if not (has (toString .) (list "Cluster" "Local")) }}
+{{- fail (printf "nodes[] entry %v: externalTrafficPolicy must be Cluster or Local, got %s" $attributes.name (toJson .)) }}
+{{- end }}
+{{- if not $attributes.nodePort }}
+{{- fail (printf "nodes[] entry %v: externalTrafficPolicy is set but nodePort is not, so there is no -ext Service to carry it; set nodePort or remove externalTrafficPolicy" $attributes.name) }}
+{{- end }}
+{{- end }}
+{{- /*
   Three services per relay, mirroring the cardano-node chart:
     amaru-<name>       headless  — stable per-pod DNS for the p2p port
     amaru-<name>-int   ClusterIP — ordinary in-cluster access
@@ -112,6 +126,9 @@ spec:
       nodePort: {{ $attributes.submitApiNodePort }}
     {{- end }}
   type: NodePort
+  {{- with $attributes.externalTrafficPolicy }}
+  externalTrafficPolicy: {{ . }}
+  {{- end }}
 {{ end }}
 {{ end }}
 {{ end }}

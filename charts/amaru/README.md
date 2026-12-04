@@ -201,6 +201,29 @@ nodes:
     nodePort: 30001
 ```
 
+**Peer source addresses: `nodes[].externalTrafficPolicy`.** Unset, Kubernetes
+uses `Cluster` on `-ext`. kube-proxy then SNATs every inbound connection to the
+node's address, so Amaru sees every stranger as one host on random ports. That
+leaves no real peer addresses in its inbound bookkeeping or peer sharing, and
+nothing per address. Set `Local` to keep each peer's source address. This is the
+same option as the `cardano-node` chart's, with two differences: here a value
+other than `Cluster`/`Local` is refused, and so is setting it on an entry
+without a `nodePort`.
+
+```yaml
+nodes:
+  - name: relay-1
+    nodePort: 30000
+    externalTrafficPolicy: Local
+```
+
+`Local` has two consequences:
+- **Multi-node clusters:** traffic reaching a node that does not run the pod is
+  dropped. This does not matter on a single-node cluster.
+- **All `-ext` ports:** it applies to the node port and, when
+  `submitApiNodePort` is set, to the submit-api port. The headless and `-int`
+  Services never carry it.
+
 Note that a relay behind a NodePort advertises its **pod** address to the
 peer-sharing protocol, not the node's external address. Inbound works because
 peers dial the NodePort you gave them; automatic peer sharing of *this* relay's
@@ -982,6 +1005,7 @@ databases for a network.
 | `nodes[].peerAddresses` | `[]` | explicit upstream peers |
 | `nodes[].nodePort` | `30000` | external exposure; omit for internal-only. Refused on a block producer |
 | `nodes[].submitApiNodePort` | unset | NodePort for the submit API. Refused on a block producer |
+| `nodes[].externalTrafficPolicy` | unset | `Cluster` \| `Local` on `-ext` only; unset is Kubernetes' `Cluster` (peers SNATed to the node's address). Anything else, or setting it without `nodePort`, fails the render |
 | `nodes[].secretName` | `<name>-secret` | block producer only: the keys Secret (`kes.skey`, `vrf.skey`, `node.cert`) — see *Block producer* |
 | `nodes[].softwareTagOff` | `false` | block producer only: `true` renders `--software-tag-off` |
 | `nodes[].storageClassName` | unset | PVC storage class |
