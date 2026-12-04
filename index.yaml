@@ -1469,6 +1469,16 @@ entries:
     version: 0.0.1-alpha1
   ogmios:
   - apiVersion: v2
+    appVersion: v7.0.0
+    created: "2026-12-04T13:01:53.207449663Z"
+    description: A Helm chart for Kubernetes
+    digest: 5f0eb10d0ac879d2012709c36363b1428f7dbc3ac876ac0752bce4fd49f23ba2
+    name: ogmios
+    type: application
+    urls:
+    - https://github.com/easy1staking-com/easy1staking-com-helm-charts/releases/download/ogmios-0.1.0/ogmios-0.1.0.tgz
+    version: 0.1.0
+  - apiVersion: v2
     appVersion: v6.8.0
     created: "2026-01-15T15:00:19.834069637Z"
     description: A Helm chart for Kubernetes
@@ -1559,4 +1569,4 @@ entries:
     urls:
     - https://github.com/easy1staking-com/easy1staking-com-helm-charts/releases/download/sundae-scooper-v2-0.1.0-alpha.1/sundae-scooper-v2-0.1.0-alpha.1.tgz
     version: 0.1.0-alpha.1
-generated: "2026-12-04T12:01:25.389733734Z"
+generated: "2026-12-04T13:01:53.207706428Z"
