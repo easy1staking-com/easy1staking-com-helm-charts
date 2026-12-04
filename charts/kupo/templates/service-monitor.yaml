@@ -9,7 +9,8 @@ metadata:
 spec:
   endpoints:
     - port: http
-      path: /health
+      # /metrics by default, not /health: Prometheus keeps only a 200 scrape (see values.yaml).
+      path: {{ .Values.monitoring.path }}
   namespaceSelector:
     matchNames:
       - {{ .Release.Namespace }}

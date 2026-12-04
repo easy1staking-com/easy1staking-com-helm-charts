@@ -64,19 +64,31 @@ none renders when `sleep` is set.
     integer).
 
   A disconnect never restarts kupo: restarting cannot reconnect it to an upstream that is down.
-  It makes the pod not-ready and raises `KupoDisconnected` instead. The check parses kupo's
-  Prometheus text and **fails open**: a missing metric, or a body or number it cannot parse,
-  passes. A change in kupo's `/health` format therefore disables the check rather than
-  crash-looping the pod. `livenessProbe.enabled: false` is the quick off.
+  It makes the pod not-ready and, with alerting on and the default `monitoring.path`, raises
+  `KupoDisconnected` instead (see [Monitoring and alerts](#monitoring-and-alerts)). The check
+  parses kupo's Prometheus text and **fails open**: a missing metric, or a body or number it
+  cannot parse, passes. A change in kupo's `/health` format therefore disables the check rather
+  than crash-looping the pod. `livenessProbe.enabled: false` is the quick off.
 - **Readiness** (`httpGet /health`). Kupo answers 2xx while connected and 503 while
   disconnected.
 
 ## Monitoring and alerts
 
 `monitoring.enabled` (default on) renders a ServiceMonitor labelled
-`release: <monitoring.releaseName>` that scrapes `/health` on port `http`. Its selector is the
-selector labels plus `kupo/scrape: "true"`, which only the headless governing Service carries,
-so the `-ext` Service is never scraped twice. Needs the kube-prometheus-stack CRDs.
+`release: <monitoring.releaseName>` that scrapes `monitoring.path` (default `/metrics`) on port
+`http`. Its selector is the selector labels plus `kupo/scrape: "true"`, which only the headless
+governing Service carries, so the `-ext` Service is never scraped twice. Needs the
+kube-prometheus-stack CRDs.
+
+**Why `/metrics` and not `/health`.** Prometheus drops any scrape that does not answer HTTP 200:
+it stores no sample for it, only `up == 0`. Kupo's `/health` answers 503 while disconnected and
+202 while syncing, so a ServiceMonitor on `/health` would lose every sample in exactly the states
+the alerts exist for: `kupo_connection_status 0` would never be stored and `KupoDisconnected`
+could never fire. `/metrics` answers 200 with the same gauges whatever the connection state.
+
+`/metrics` exists in kupo v2.11.0 and later; v2.8.0 has none (it answers 404). For an older
+image set `monitoring.path: /health` and know what it loses: no samples while disconnected or
+syncing, so `KupoDisconnected` never fires and the other alerts go blind in those states.
 
 `monitoring.alerting.enabled` (default off) adds a PrometheusRule, scoped to this release's
 Service and namespace, each alert `for: 5m` at severity `warning`:

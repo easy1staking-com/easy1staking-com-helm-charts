@@ -72,9 +72,24 @@ Refuse values the templates cannot render safely. Included once, from statefulse
 {{- end }}
 {{- end }}
 {{- end }}
-{{- $max := toString (.Values.livenessProbe | default dict).maxSecondsSinceLastBlock }}
+{{- $max := include "kupo.maxSecondsSinceLastBlock" . }}
 {{- if not (regexMatch "^[1-9][0-9]*$" $max) }}
 {{- fail (printf "livenessProbe.maxSecondsSinceLastBlock must be a positive integer, got %q" $max) }}
+{{- end }}
+{{- end }}
+
+{{/*
+livenessProbe.maxSecondsSinceLastBlock as the string the probe script gets; kupo.validate refuses
+anything but a positive integer. Helm reads a values-file number as float64 and a --set number as
+int64: toString gives "600" for both, but "1e+06" for a float64 of 1000000, so an integral float64
+is printed with %d. A fractional one (1.5) keeps toString and is refused.
+*/}}
+{{- define "kupo.maxSecondsSinceLastBlock" -}}
+{{- $v := (.Values.livenessProbe | default dict).maxSecondsSinceLastBlock }}
+{{- if and (kindIs "float64" $v) (eq $v (float64 (int64 $v))) }}
+{{- printf "%d" (int64 $v) }}
+{{- else }}
+{{- toString $v }}
 {{- end }}
 {{- end }}
 

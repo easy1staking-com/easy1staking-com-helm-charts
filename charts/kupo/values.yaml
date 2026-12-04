@@ -84,7 +84,8 @@ startupProbe:
 # Liveness fails only when kupo does not answer HTTP within 5 s, or when it is
 # connected (kupo_connection_status 1) and has seen no block for more than
 # maxSecondsSinceLastBlock seconds. A disconnect never restarts kupo: it makes
-# the pod not-ready and raises KupoDisconnected instead. A missing or
+# the pod not-ready and, with monitoring.alerting on and monitoring.path at its
+# /metrics default, raises KupoDisconnected instead. A missing or
 # unparseable metric fails open (passes), so a change in kupo's /health format
 # disables the check rather than crash-looping the pod; enabled: false is the
 # quick off.
@@ -169,11 +170,18 @@ cardano:
 # Extra env on the kupo container, e.g. KUPO_INDEX_*.
 extraEnv: []
 
-# ServiceMonitor for kube-prometheus-stack; it scrapes /health on the headless
-# governing Service only. releaseName is its `release` label.
+# ServiceMonitor for kube-prometheus-stack; it scrapes monitoring.path on the
+# headless governing Service only. releaseName is its `release` label.
 monitoring:
   enabled: true
   releaseName: kube-prometheus-stack
+  # The path scraped. Prometheus drops any scrape that is not HTTP 200, and
+  # kupo's /health answers 503 when disconnected and 202 when syncing, so
+  # scraping /health loses every sample in exactly those states and
+  # KupoDisconnected can never fire. /metrics answers 200 with the same gauges
+  # in kupo v2.11.0 and later. v2.8.0 has no /metrics: set /health there and
+  # accept the gaps.
+  path: /metrics
   # PrometheusRule: KupoDisconnected, KupoStalled and KupoTipDriftAlert.
   alerting:
     enabled: false

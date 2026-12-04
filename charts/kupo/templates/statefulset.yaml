@@ -119,7 +119,7 @@ spec:
                 - |
                   r=$(printf 'GET /health HTTP/1.0\r\nAccept: text/plain\r\n\r\n' | nc -w 5 127.0.0.1 {{ int .Values.service.port }})
                   [ -n "$r" ] || exit 1
-                  printf '%s\n' "$r" | tr -d '\r' | awk -v max={{ toString .Values.livenessProbe.maxSecondsSinceLastBlock }} '
+                  printf '%s\n' "$r" | tr -d '\r' | awk -v max={{ include "kupo.maxSecondsSinceLastBlock" . }} '
                     $1 == "kupo_connection_status" { c = $2 }
                     $1 == "kupo_seconds_since_last_block" { s = $2 }
                     END {
