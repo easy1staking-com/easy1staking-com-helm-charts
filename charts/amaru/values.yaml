@@ -123,22 +123,31 @@ config:
 
   # Amaru renders an interactive terminal dashboard by default. Under Kubernetes
   # that produces unreadable logs, so it is disabled here. Leave this true.
+  # true renders `--tui false`.
   noTui: true
 
-  # Chain database schema is version 6 at v10.11.20260820, v10.11.20261112 and
-  # v10.11.20261127, so upgrading between those needs no migration. Version 5
+  # Chain database schema is version 6 at v10.11.20260820, v10.11.20261112,
+  # v10.11.20261127 and v10.11.20261204, so upgrading between those needs no
+  # migration. Version 5
   # databases migrate automatically only when this is enabled
   # (--db-chain-automatic-migration); anything older must be rebuilt from a
   # bootstrap snapshot (delete the PVC and re-bootstrap).
   migrateChainDb: false
 
   # Number of upstream peers Amaru maintains connections to.
-  # Unset (null) uses Amaru's default of 3.
+  # Unset (null) uses Amaru's default: 50 from v10.11.20261204 (3 before).
   upstreamPeers: null
 
   # Maximum number of downstream peers allowed to connect inbound.
-  # This is the relay's serving capacity. Unset (null) uses Amaru's default of 10.
+  # This is the relay's serving capacity. Unset (null) uses Amaru's default:
+  # 100 from v10.11.20261204 (10 before).
   downstreamPeers: null
+
+  # Peer sharing: share peer addresses with peers and ask peers for theirs
+  # (--peers-sharing). Unset (null) renders nothing and keeps Amaru's default,
+  # true. true or false renders the flag; anything else fails the render.
+  # Relays only: a block producer has its own per-node peersSharing (below).
+  peersSharing: null
 
   # Upstream peer source mix formula: how Amaru fills its upstream slots.
   # Unset uses Amaru's default:
@@ -237,8 +246,10 @@ nodes:
     #     /keys in the amaru container only (not while sleep: true), and passes
     #     --operator-kes, --operator-vrf and --operator-cert;
     #   - it peers ONLY with its own peerAddresses (--peers-max-upstream N,
-    #     --peers-mix static!N); the chart-wide upstreamPeers, downstreamPeers,
-    #     peerMix, peerSnapshot and submitApi never reach it;
+    #     --peers-mix static!N) and renders --peers-sharing false unless the
+    #     node sets peersSharing: true; the chart-wide upstreamPeers,
+    #     downstreamPeers, peerMix, peerSnapshot, peersSharing and submitApi
+    #     never reach it;
     #   - the render fails, naming the node, on a nodePort or submitApiNodePort,
     #     a per-node submitApi key, or an empty peer list, and when two enabled
     #     block-producer entries (replicas 0 included) resolve to one Secret.
@@ -288,8 +299,11 @@ nodes:
     #                        # hold kes.skey, vrf.skey and node.cert. Create it
     #                        # out of band: keys never go in values, and the
     #                        # chart has no inline or plaintext fallback.
-    # softwareTagOff: false  # true renders --software-tag-off: forged blocks
-    #                        # then omit the CIP-0203 tag naming Amaru.
+    # softwareTagOff: false  # true renders --software-tag false: forged blocks
+    #                        # then carry the CIP-0203 opt-out value instead
+    #                        # of naming Amaru.
+    # peersSharing: false    # the default renders --peers-sharing false; true
+    #                        # renders --peers-sharing true.
 
 # OpenTelemetry Collector sidecar.
 #
