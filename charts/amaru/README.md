@@ -4,9 +4,10 @@ Helm chart for [Amaru](https://github.com/pragma-org/amaru), the Rust Cardano no
 by pragma. This chart deploys one or more **relays**, and optionally **block
 producers** (see *Block producer*).
 
-Image: `ghcr.io/pragma-org/amaru` · `v10.11.20261127`. Measured against that
+Image: `ghcr.io/pragma-org/amaru` · `v10.11.20261204`. Measured against that
 image: it parses every `node run` argv this chart renders up to its database
-check, and accepts the rendered bootstrap and Mithril flags. No node has been run
+check (a block producer's up to its KES key read), and accepts the rendered
+bootstrap and Mithril flags. No node has been run
 to tip on it by this chart.
 
 ---
@@ -57,6 +58,72 @@ helm install amaru ./charts/amaru -f ./charts/amaru/values-mainnet.yaml
 
 The chart renders a complete working relay out of the box. Switching network is
 only the `network` value; the three presets contain nothing else.
+
+## Upgrading to 0.0.1-alpha.27: new image, boolean flags, peer sharing
+
+`0.0.1-alpha.27` changes the default image from `v10.11.20261127` to
+`v10.11.20261204`, which replaced two switches with booleans and added peer
+sharing as an option.
+
+**This chart version needs `v10.11.20261204` or later.** `--tui false` does not
+parse on `v10.11.20261127` (`unexpected argument '--tui'`), so pinning an older
+image with `image.tag` or `nodes[].imageTag` crashloops the pod. To run an older
+image, stay on `0.0.1-alpha.26`. The reverse works: `0.0.1-alpha.26`'s
+`--tui-off` and `--software-tag-off` are hidden on `v10.11.20261204` but still
+accepted.
+
+What the chart renders differently:
+- **Every node:** `config.noTui: true` renders `--tui false` instead of
+  `--tui-off`. The value key is unchanged.
+- **Block producer:** `softwareTagOff: true` renders `--software-tag false`
+  instead of `--software-tag-off`. The value key is unchanged.
+- **Block producer:** `--peers-sharing false` is now rendered by default, so its
+  handshake offers peer sharing as disabled and it neither asks its relays for
+  addresses nor answers theirs. This is the case upstream names for the flag.
+  `nodes[].peersSharing: true` turns it back on.
+- **Relay:** new `config.peersSharing`. Unset (`null`, the default) renders
+  nothing and keeps Amaru's default, `true`; `true` or `false` renders
+  `--peers-sharing`. A relay's render is therefore unchanged apart from the
+  image and `--tui false`.
+
+Neither `peersSharing` accepts a quoted string: `"false"` fails the render
+rather than being read as true.
+
+Names the chart uses: only the current flag and variable names, `--peer`,
+`--db-ledger`/`--db-chain` and `AMARU_LOG_OTLP` (renamed in `v10.11.20260903`
+or earlier), plus `--tui` and `--software-tag` from `v10.11.20261204`. The
+legacy names still parse, hidden, but the chart renders none of them.
+
+**Upstream defaults that changed, with no release note:** `--peers-max-upstream`
+went from 3 to 50 and `--peers-max-downstream` from 10 to 100
+(`DEFAULT_PEERS_MAX_*` in `amaru-node`). A relay with `config.upstreamPeers` or
+`config.downstreamPeers` unset picks up the new values on upgrade: set both
+explicitly to keep the old behaviour. A block producer always renders
+`--peers-max-upstream N`, but never `--peers-max-downstream`, so its inbound cap
+goes from 10 to 100. It is never exposed, so only in-cluster clients can reach it.
+
+**Database:** the chain database stays at version 6 (`CHAIN_DB_VERSION`), so no
+migration is needed. `node bootstrap --help` and `mithril sync --help` are
+byte-identical to `v10.11.20261127`.
+
+What the image brings, from upstream's release notes:
+- **Memory:** the two full stake distributions are no longer cached in memory;
+  rewards and the next distribution are computed in the background.
+- **Peer sharing:** loopback and private addresses (RFC 1918, `100.64.0.0/10`,
+  link-local, IPv6 unique local) are no longer sent to peers reached over a
+  public address, nor accepted or dialled when a public peer shares them. Nodes
+  that share over a private network still exchange them with each other.
+- **Ledger:** fallback DRep when a pool retires or changes its rewards account;
+  DRep expiry tracked and persisted correctly; a new committee can be ratified
+  after a no-confidence state; monetary and treasury expansion rates no longer
+  swapped in protocol-parameter updates; a block with a phase-2-invalid
+  transaction whose reference scripts exceed the per-transaction limit is no
+  longer rejected.
+- **Network:** an inbound connection is refused before the handshake once the
+  inbound cap is met.
+
+The pod template's argv and image change, so each node's pod restarts once on
+sync.
 
 ## Upgrading to 0.0.1-alpha.25: image only
 
@@ -156,7 +223,8 @@ Notes on the p2p port:
   default is `0.0.0.0:3001` as well; this chart always passes the address
   explicitly, so the built-in default never applies.
 - Amaru refuses a new inbound handshake once `config.downstreamPeers` live
-  inbound connections exist (upstream default 10). That is the relay's serving
+  inbound connections exist (upstream default 100 from `v10.11.20261204`, 10
+  before). That is the relay's serving
   capacity.
 
 ### Services
@@ -267,8 +335,9 @@ Related knobs, all optional and omitted from the command line when unset:
 
 | Value | Upstream default | Meaning |
 |---|---|---|
-| `config.upstreamPeers` | 3 | how many upstream peers to hold connections to |
-| `config.downstreamPeers` | 10 | max inbound peers accepted — serving capacity |
+| `config.upstreamPeers` | 50 (3 before `v10.11.20261204`) | how many upstream peers to hold connections to |
+| `config.downstreamPeers` | 100 (10 before `v10.11.20261204`) | max inbound peers accepted — serving capacity |
+| `config.peersSharing` | `true` | share peer addresses with peers and ask for theirs; `true`/`false` renders `--peers-sharing`, relays only |
 | `config.peerMix` | `static!2@15m, inbound~6, shared~6, snapshot~3@1h, ledger~3@24h` | source blend: floors `!n`, weights `~n`, malus half-lives `@Nd` |
 | `config.peerSnapshot` | embedded | path to a `bigLedgerPools` JSON, cardano-node compatible |
 
@@ -277,7 +346,7 @@ Leaving a source out of the mix formula **disables** it.
 > `config.downstreamPeers: 0` is honoured explicitly and means *accept no
 > inbound peers* — the flag is still rendered. This needs saying because the
 > obvious Helm idiom (`with`) treats `0` as falsy and would silently drop it,
-> turning the most restrictive setting into Amaru's permissive default of 10.
+> turning the most restrictive setting into Amaru's permissive default of 100.
 > Keep the explicit nil check in the template if you refactor it.
 
 > The legacy singular `nodes[].peerAddress` is still honoured as a fallback for
@@ -456,7 +525,7 @@ mounts `<network>-config.json` and `<network>-topology.json`.
 |---|---|---|
 | `config.ledgerDir` | `/data/db/ledger.db` | `--db-ledger` |
 | `config.chainDir` | `/data/db/chain.db` | `--db-chain` |
-| `config.noTui` | `true` | `--tui-off` |
+| `config.noTui` | `true` | `--tui false` |
 | `config.migrateChainDb` | `false` | `--db-chain-automatic-migration` |
 
 Both databases live on the per-relay PersistentVolume mounted at `/data/db`,
@@ -616,6 +685,7 @@ nodes:
       - "<relay-b>:3001"
     # secretName: <bp-name>-secret       # the default
     # softwareTagOff: false              # the default: forged blocks carry the tag
+    # peersSharing: false                # the default: --peers-sharing false
 ```
 
 ### The keys Secret
@@ -673,10 +743,10 @@ then restart the pod.
 amaru node run --network <network> --db-ledger … --db-chain … \
   --peers-listen-on 0.0.0.0:<port> \
   --peer <relay-a>:3001 --peer <relay-b>:3001 \
-  --tui-off [--db-chain-automatic-migration] \
+  --tui false [--db-chain-automatic-migration] \
   --peers-max-upstream 2 --peers-mix static!2 \
   --operator-kes /keys/kes.skey --operator-vrf /keys/vrf.skey --operator-cert /keys/node.cert \
-  [--software-tag-off]
+  [--software-tag false] --peers-sharing false
 ```
 
 ### Static-only peering
@@ -685,15 +755,20 @@ A block producer peers only with its own list: one `--peer` per entry of
 `nodes[].peerAddresses` (the legacy `peerAddress` counts, empty strings do not),
 then `--peers-max-upstream N --peers-mix static!N`, where `N` is the length of
 that list. Both are `N` because the peer mix only splits the
-`--peers-max-upstream` slots (default 3), and `!N` is a floor. The chart-wide
+`--peers-max-upstream` slots (default 50), and `!N` is a floor. The chart-wide
 `config.upstreamPeers`, `config.downstreamPeers`, `config.peerMix`,
-`config.peerSnapshot` and `config.submitApi` never reach a block producer: no
-flag, no containerPort, and no port on `-int`.
+`config.peerSnapshot`, `config.peersSharing` and `config.submitApi` never reach
+a block producer: no flag, no containerPort, and no port on `-int`.
+
+Peer sharing is off on a block producer by default (`--peers-sharing false`,
+from `v10.11.20261204`): its handshake offers sharing as disabled, so it neither
+asks its relays for addresses nor answers their requests. `nodes[].peersSharing:
+true` renders `--peers-sharing true`.
 
 **Every relay must list the block producer in its own peers.** Amaru's inbound
-listener cannot be turned off, and its peer-sharing self-advertisement (pod IP
-and listen port) is always on, but relays pull the block producer's blocks only
-if they connect to it. An Amaru relay in the same release, for example:
+listener cannot be turned off, but relays pull the block producer's blocks only
+if they connect to it, and with peer sharing off the block producer does not
+hand its address to anyone. An Amaru relay in the same release, for example:
 
 ```yaml
   - name: <relay-name>
@@ -827,7 +902,8 @@ kubectl -n <namespace> exec amaru-<name>-0 -c amaru -- bash -c 'ulimit -Sn'
 ### The CIP-0203 software tag
 
 By default, forged blocks carry a CIP-0203 tag naming Amaru and its release
-day. `softwareTagOff: true` renders `--software-tag-off`, which opts out. It is
+day. `softwareTagOff: true` renders `--software-tag false`, which opts out:
+forged blocks carry the CIP-0203 opt-out value `255` instead. It is
 off by default, so the tag is on.
 
 ## Monitoring
@@ -1007,7 +1083,8 @@ databases for a network.
 | `nodes[].submitApiNodePort` | unset | NodePort for the submit API. Refused on a block producer |
 | `nodes[].externalTrafficPolicy` | unset | `Cluster` \| `Local` on `-ext` only; unset is Kubernetes' `Cluster` (peers SNATed to the node's address). Anything else, or setting it without `nodePort`, fails the render |
 | `nodes[].secretName` | `<name>-secret` | block producer only: the keys Secret (`kes.skey`, `vrf.skey`, `node.cert`) — see *Block producer* |
-| `nodes[].softwareTagOff` | `false` | block producer only: `true` renders `--software-tag-off` |
+| `nodes[].softwareTagOff` | `false` | block producer only: `true` renders `--software-tag false` |
+| `nodes[].peersSharing` | `false` | block producer only: renders `--peers-sharing false`, or `true` when set; a quoted string fails the render. Relays use `config.peersSharing` |
 | `nodes[].storageClassName` | unset | PVC storage class |
 | `nodes[].sleep` | unset | start idle for debugging |
 | `otelCollector.enabled` | `true` | the only metrics path |

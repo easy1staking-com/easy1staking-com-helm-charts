@@ -264,8 +264,11 @@ spec:
             - "--peer"
             - {{ $p | quote }}
             {{- end }}
+            {{- /* --tui false, not the hidden legacy --tui-off: v10.11.20261204
+                   replaced the switch with a boolean (default true). */}}
             {{- if $.Values.config.noTui }}
-            - "--tui-off"
+            - "--tui"
+            - "false"
             {{- end }}
             {{- if $.Values.config.migrateChainDb }}
             - "--db-chain-automatic-migration"
@@ -273,10 +276,11 @@ spec:
             {{- if $isBp }}
             {{- /* Block producer: static peering only, with N = its own peer
                    count. The mix only splits the --peers-max-upstream slots
-                   (default 3) and `!N` is a floor, so both are N. The
+                   (default 50) and `!N` is a floor, so both are N. The
                    chart-wide upstreamPeers, downstreamPeers, peerMix,
-                   peerSnapshot and submitApi never reach it. The three
-                   operator flags read the keys mounted at /keys below. */}}
+                   peerSnapshot, peersSharing and submitApi never reach it.
+                   The three operator flags read the keys mounted at /keys
+                   below. */}}
             - "--peers-max-upstream"
             - {{ len $peers | quote }}
             - "--peers-mix"
@@ -288,8 +292,22 @@ spec:
             - "--operator-cert"
             - "/keys/node.cert"
             {{- if $attributes.softwareTagOff }}
-            - "--software-tag-off"
+            - "--software-tag"
+            - "false"
             {{- end }}
+            {{- /* Peer sharing is off on a block producer unless the node
+                   sets peersSharing: true. It peers only with its own
+                   relays, which is the case upstream says to turn it off
+                   for. Explicit nil check: false is the value that matters. */}}
+            {{- $bpSharing := false }}
+            {{- if not (kindIs "invalid" $attributes.peersSharing) }}
+            {{- if not (kindIs "bool" $attributes.peersSharing) }}
+            {{- fail (printf "nodes[] entry %v: peersSharing must be true or false (unquoted), got %v" $attributes.name $attributes.peersSharing) }}
+            {{- end }}
+            {{- $bpSharing = $attributes.peersSharing }}
+            {{- end }}
+            - "--peers-sharing"
+            - {{ $bpSharing | toString | quote }}
             {{- else }}
             {{- /* Explicit nil checks, not `with`: 0 is a meaningful value here
                    (0 downstream peers = accept no inbound), and `with` would
@@ -301,6 +319,15 @@ spec:
             {{- if not (kindIs "invalid" $.Values.config.downstreamPeers) }}
             - "--peers-max-downstream"
             - {{ $.Values.config.downstreamPeers | quote }}
+            {{- end }}
+            {{- /* Unset (null) renders nothing and keeps Amaru's default (true).
+                   Explicit nil check, not `with`, so false is not dropped. */}}
+            {{- if not (kindIs "invalid" $.Values.config.peersSharing) }}
+            {{- if not (kindIs "bool" $.Values.config.peersSharing) }}
+            {{- fail (printf "config.peersSharing must be true, false or null (unquoted), got %v" $.Values.config.peersSharing) }}
+            {{- end }}
+            - "--peers-sharing"
+            - {{ $.Values.config.peersSharing | toString | quote }}
             {{- end }}
             {{- with $.Values.config.peerMix }}
             - "--peers-mix"
