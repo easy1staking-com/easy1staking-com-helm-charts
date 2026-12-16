@@ -60,10 +60,18 @@ data:
 
     # Bootstrap imports a ledger snapshot, bootstrap headers and nonces in one
     # step, downloading them from Amaru's snapshot bucket. Needs outbound HTTPS.
-    amaru node bootstrap \
-      --network="${NETWORK}" \
-      --db-ledger "${LEDGER_DIR}" \
-      --db-chain "${CHAIN_DIR}"
+    #
+    # --historical-blocks (config.historicalBlocks) also imports every block up
+    # to the bootstrap point from Mithril. Only images that carry the flag accept
+    # it; a release image rejects it and the init container fails. An import cut
+    # short leaves both databases populated and no marker, so the next start
+    # adopts them below, and `amaru node run` resumes the import itself.
+    bootstrap_args=(--network="${NETWORK}" --db-ledger "${LEDGER_DIR}" --db-chain "${CHAIN_DIR}")
+    if [[ "${HISTORICAL_BLOCKS:-false}" == "true" ]]; then
+      echo "init: importing historical blocks; this takes far longer and far more disk"
+      bootstrap_args+=(--historical-blocks)
+    fi
+    amaru node bootstrap "${bootstrap_args[@]}"
 
     # Only reached when bootstrap exited 0 — `set -e` aborts the script otherwise,
     # leaving no marker, so the next start retries instead of running a broken node.

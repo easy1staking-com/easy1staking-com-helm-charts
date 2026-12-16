@@ -191,6 +191,29 @@ spec:
               value: {{ $.Values.config.ledgerDir }}
             - name: CHAIN_DIR
               value: {{ $.Values.config.chainDir }}
+            {{- /* Per-node historicalBlocks overrides config.historicalBlocks.
+                   Explicit nil checks so a per-node false beats a chart-wide
+                   true. Only `node bootstrap` reads it, and only on a volume
+                   that has not been bootstrapped yet. */}}
+            {{- $hist := $.Values.config.historicalBlocks }}
+            {{- if not (kindIs "invalid" $attributes.historicalBlocks) }}
+            {{- $hist = $attributes.historicalBlocks }}
+            {{- end }}
+            {{- if kindIs "invalid" $hist }}
+            {{- $hist = false }}
+            {{- end }}
+            {{- if not (kindIs "bool" $hist) }}
+            {{- fail (printf "nodes[] entry %v: historicalBlocks (or config.historicalBlocks) must be true or false (unquoted), got %v" $attributes.name $hist) }}
+            {{- end }}
+            {{- if and $hist (eq ($.Values.network | toString) "mainnet") (not $.Values.volumeSize) }}
+            {{- fail (printf "nodes[] entry %v: historicalBlocks on mainnet needs an explicit volumeSize. The history's size on mainnet is unmeasured, the derived 250Gi was sized without it, and a volumeClaimTemplate cannot be resized in place" $attributes.name) }}
+            {{- end }}
+            {{- /* Rendered only when on, so turning nothing on changes no
+                   existing pod template and restarts no node. */}}
+            {{- if $hist }}
+            - name: HISTORICAL_BLOCKS
+              value: "true"
+            {{- end }}
           imagePullPolicy: {{ $.Values.image.pullPolicy }}
           {{- with $.Values.containerSecurityContext }}
           securityContext:

@@ -161,6 +161,20 @@ config:
   # embedded in the image for known networks.
   peerSnapshot: ""
 
+  # Import the full block history at bootstrap (`node bootstrap
+  # --historical-blocks`): every block up to the bootstrap point, Byron
+  # included, so the node can serve history to a chain follower.
+  #   - Needs an image that has the flag. Release images up to v10.11.20261204
+  #     do not, and the init container then fails on the unknown argument.
+  #   - Takes effect only on a volume that has not been bootstrapped yet. On a
+  #     bootstrapped volume it does nothing; a fresh PVC is the way to get it.
+  #   - Much longer init and much more disk. Measured: preview 15.1 GB,
+  #     preprod 22.2 GB; mainnet unmeasured, so mainnet refuses to render it
+  #     without an explicit volumeSize.
+  # true or false; anything else fails the render. nodes[].historicalBlocks
+  # overrides it per node.
+  historicalBlocks: false
+
   # Optional Mithril sync, run once after bootstrap and before the node starts.
   #
   # This is an accelerator, not an alternative to bootstrap: `amaru mithril sync`
@@ -304,6 +318,9 @@ nodes:
     #                        # of naming Amaru.
     # peersSharing: false    # the default renders --peers-sharing false; true
     #                        # renders --peers-sharing true.
+    #
+    # Any node:
+    # historicalBlocks: null # overrides config.historicalBlocks for this node
 
 # OpenTelemetry Collector sidecar.
 #
