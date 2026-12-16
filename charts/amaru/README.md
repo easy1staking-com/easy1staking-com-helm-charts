@@ -59,6 +59,16 @@ helm install amaru ./charts/amaru -f ./charts/amaru/values-mainnet.yaml
 The chart renders a complete working relay out of the box. Switching network is
 only the `network` value; the three presets contain nothing else.
 
+## Upgrading to 0.0.1-alpha.28: optional historical blocks
+
+`0.0.1-alpha.28` adds `config.historicalBlocks` (and `nodes[].historicalBlocks`),
+off by default; see *Historical blocks*. The default image is unchanged.
+
+With the option off, only the init script's text changes. It builds the same
+`amaru node bootstrap` command as before, no node's pod template changes, and no
+pod restarts. The init script runs only on a volume without a bootstrap marker,
+so already-bootstrapped nodes never take the new path.
+
 ## Upgrading to 0.0.1-alpha.27: new image, boolean flags, peer sharing
 
 `0.0.1-alpha.27` changes the default image from `v10.11.20261127` to
@@ -367,6 +377,34 @@ Two distinct mechanisms, easy to conflate:
 `amaru mithril sync` fails immediately with *"Failed to create ledger. Did you
 bootstrap your node?"*. The chart enforces the ordering: the Mithril init
 container refuses to run unless the bootstrap marker is present.
+
+### Historical blocks
+
+`config.historicalBlocks: true`, or `nodes[].historicalBlocks: true` for one
+node, makes the init container run `amaru node bootstrap --historical-blocks`.
+That also imports every block up to the bootstrap point from Mithril, Byron
+included, so the node holds the full chain and can serve it to a chain follower.
+A per-node value overrides the chart-wide one, and either must be an unquoted
+`true` or `false`.
+
+- **Needs an image that has the flag.** Release images up to `v10.11.20261204`
+  reject it (`unexpected argument '--historical-blocks'`), and the init
+  container fails. Point the node at such an image with
+  `nodes[].repository`/`imageTag`, or `image.*`.
+- **Only a fresh volume gets the history.** Bootstrap runs only on a volume with
+  no bootstrap marker, so turning this on for a node that is already
+  bootstrapped does nothing. Give it a new PVC.
+- **Much longer init, much more disk.** Measured: preprod about 15 minutes and
+  22.2 GB, preview about 50 minutes and 15.1 GB. Mainnet is unmeasured, so on
+  mainnet the render refuses unless `volumeSize` is set explicitly. A
+  `volumeClaimTemplate` cannot be resized in place, so size it generously:
+  `local-path` does not preallocate.
+- **An interrupted import resumes.** A pod killed mid-import leaves both
+  databases populated and no marker. The next start adopts them (see
+  *Config, storage and bootstrap*), and `amaru node run` detects the incomplete
+  history and resumes the import (upstream `7ebc0379e`). Earlier builds of the
+  flag lacked that fix and ran silently on the partial history, so use an image
+  that includes it.
 
 ### There is nothing to configure for Mithril
 
@@ -1087,5 +1125,7 @@ databases for a network.
 | `nodes[].peersSharing` | `false` | block producer only: renders `--peers-sharing false`, or `true` when set; a quoted string fails the render. Relays use `config.peersSharing` |
 | `nodes[].storageClassName` | unset | PVC storage class |
 | `nodes[].sleep` | unset | start idle for debugging |
+| `config.historicalBlocks` | `false` | `node bootstrap --historical-blocks` on a fresh volume; needs an image with the flag; on mainnet needs `volumeSize` — see *Historical blocks* |
+| `nodes[].historicalBlocks` | unset | per-node override of `config.historicalBlocks` |
 | `otelCollector.enabled` | `true` | the only metrics path |
 | `serviceMonitor.enabled` | `true` | needs the Prometheus Operator CRDs |
