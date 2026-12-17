@@ -711,6 +711,15 @@ data:
               "expr": "max by (node) (amaru_cardano_node_metrics_connectionManager_unidirectionalConns_int{namespace=\"$namespace\", node=~\"$node\"})",
               "legendFormat": "{{ "{{" }}node{{ "}}" }} unidirectional",
               "refId": "C"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "expr": "max by (node) (amaru_cardano_node_metrics_connectionManager_duplexConns_int{namespace=\"$namespace\", node=~\"$node\"})",
+              "legendFormat": "{{ "{{" }}node{{ "}}" }} duplex",
+              "refId": "D"
             }
           ],
           "title": "Connections",
