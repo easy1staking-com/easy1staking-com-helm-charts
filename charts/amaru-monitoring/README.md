@@ -90,7 +90,7 @@ Six rows, all expanded:
 - **General**: uptime, version (from `cardano_build_info`), epoch, time to epoch
   end, tip age, chain density, block height, slot in epoch, and sync speed in
   blocks per minute.
-- **Network**: inbound, outbound and unidirectional connections, and blocks
+- **Network**: inbound, outbound, unidirectional and duplex connections, and blocks
   served per minute.
 - **Consensus**: headers per minute by outcome, the p95 delay from slot start to
   header arrival, p95 block fetch time, and chain switches per hour.
