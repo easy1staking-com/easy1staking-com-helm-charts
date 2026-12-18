@@ -414,10 +414,21 @@ spec:
           {{- /* Readiness only, deliberately: Amaru exposes no HTTP health
                  endpoint, and a liveness probe during a long bootstrap or
                  replay would restart-loop the pod. This reports "listening"
-                 without ever killing a syncing node. */}}
+                 without ever killing a syncing node.
+                 It reads the pod's own socket table instead of connecting: a
+                 tcpSocket probe opens and closes a connection without a byte,
+                 which Amaru logs as a WARN (mux.failed, unexpected end of
+                 file) on every probe. The pattern is a LISTEN (state 0A)
+                 socket whose LOCAL port is the node port in hex; an outbound
+                 connection from that port is state 01 and does not match. */}}
           readinessProbe:
-            tcpSocket:
-              port: node
+            exec:
+              command:
+                - grep
+                - -qsE
+                - {{ printf ":%04X [0-9A-F]+:[0-9A-F]+ 0A " (int $attributes.port) | quote }}
+                - /proc/net/tcp
+                - /proc/net/tcp6
             initialDelaySeconds: 60
             periodSeconds: 30
             failureThreshold: 10
