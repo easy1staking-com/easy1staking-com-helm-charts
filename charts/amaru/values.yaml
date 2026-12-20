@@ -223,18 +223,6 @@ config:
     enabled: false
     port: 8090
 
-# ServiceMonitor for kube-prometheus-stack.
-#
-# Default off. A ServiceMonitor is a CRD-typed object, so rendering one on a
-# cluster without the Prometheus Operator makes `helm install` fail outright
-# rather than degrade. Someone installing this chart for the first time has the
-# least context and would get that failure.
-#
-# The general rule this chart follows: a public chart must not default to on
-# anything that depends on a cluster capability it cannot verify.
-#
-# Turn it on where kube-prometheus-stack is present; `releaseName` must match
-# that release, because it is what the operator's ruleSelector matches on.
 # Read-only operator scripts, mounted at /scripts in every node's amaru
 # container (README "Operator scripts"):
 #   kubectl exec <pod> -c amaru -- bash /scripts/<name> [--json] [--help]
@@ -250,6 +238,18 @@ scripts:
   # the wall clock only (mainnet, preprod, preview).
   referencePeers: []
 
+# ServiceMonitor for kube-prometheus-stack.
+#
+# Default off. A ServiceMonitor is a CRD-typed object, so rendering one on a
+# cluster without the Prometheus Operator makes `helm install` fail outright
+# rather than degrade. Someone installing this chart for the first time has the
+# least context and would get that failure.
+#
+# The general rule this chart follows: a public chart must not default to on
+# anything that depends on a cluster capability it cannot verify.
+#
+# Turn it on where kube-prometheus-stack is present; `releaseName` must match
+# that release, because it is what the operator's ruleSelector matches on.
 serviceMonitor:
   enabled: false
   releaseName: kube-prometheus-stack

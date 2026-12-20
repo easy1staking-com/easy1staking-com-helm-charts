@@ -59,8 +59,10 @@ if [ "$WALL" -ge "$(freeze_slot "$CUR")" ]; then
   fi
 fi
 
+# A slot that has just passed still counts until its block has had
+# --margin-minutes to propagate: asked 30 s after forging, the answer is no.
 UP=()
-for s in "${ALL[@]}"; do [ "$s" -gt "$WALL" ] && UP+=("$s"); done
+for s in "${ALL[@]}"; do [ "$s" -gt $((WALL - MARGIN * 60)) ] && UP+=("$s"); done
 NEXT=${UP[0]:-}; AFTER=${UP[1]:-}
 
 # Covered until HORIZON. With no slot before it, the next slot is at least
@@ -97,7 +99,11 @@ if [ "$JSON" = 1 ]; then
   printf '"note":%s}\n' "$(jstr "$NEXT_EPOCH_NOTE")"
 else
   if [ -n "$NEXT" ]; then
-    echo "next leader slot: $NEXT at $(utc "$(slot_time "$NEXT")"), in $(dur "$SECS") ($MINS min; threshold $MIN min)"
+    if [ "$SECS" -lt 0 ]; then
+      echo "leader slot $NEXT was $(dur $((-SECS))) ago, at $(utc "$(slot_time "$NEXT")"); its block may still be propagating"
+    else
+      echo "next leader slot: $NEXT at $(utc "$(slot_time "$NEXT")"), in $(dur "$SECS") ($MINS min; threshold $MIN min)"
+    fi
   else
     echo "no leader slot before $(utc "$(slot_time "$HORIZON")") (in $(dur "$SECS"))"
   fi

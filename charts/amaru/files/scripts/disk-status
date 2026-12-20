@@ -28,7 +28,10 @@ kib() { [ -e "$1" ] && du -sk "$1" 2>/dev/null | cut -f1; }
 L=$(kib "$LEDGER_DIR"); C=$(kib "$CHAIN_DIR")
 read -r SIZE USED AVAIL < <(df -Pk "$DATA_DIR" | awk 'NR==2{print $2, $3, $4}')
 is_uint "${SIZE:-}" || die2 "df gave no figures for $DATA_DIR"
-PCT=$(( (USED * 100 + SIZE - 1) / SIZE ))
+# As df computes it: used / (used + available). Reserved blocks are not
+# available to the non-root node, so used / size would understate it.
+[ $((USED + AVAIL)) -gt 0 ] || die2 "df reports a zero-size filesystem for $DATA_DIR"
+PCT=$(( (USED * 100 + USED + AVAIL - 1) / (USED + AVAIL) ))
 BAD=0; [ "$PCT" -ge "$WARN" ] && BAD=1
 gib() { [ -n "$1" ] && awk -v k="$1" 'BEGIN{printf "%.1f GiB", k/1048576}' || echo "absent"; }
 

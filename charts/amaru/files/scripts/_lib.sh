@@ -53,11 +53,14 @@ common_flag() {
 }
 
 need_value() { [ $# -ge 2 ] && [ -n "$2" ] || die2 "$1 needs a value"; }
-is_uint() { [[ "$1" =~ ^[0-9]+$ ]]; }
+# No leading zeros: bash arithmetic reads 08 as bad octal and 010 as 8, and an
+# aborted comparison must never fall through to "OK".
+is_uint() { [[ "$1" =~ ^(0|[1-9][0-9]*)$ ]]; }
 
 # JSON string literal.
 jstr() {
-  local s=${1-}
+  local s
+  s=$(printf '%s' "${1-}" | tr -d '\000-\010\013\014\016-\037\177')
   s=${s//\\/\\\\}; s=${s//\"/\\\"}
   s=${s//$'\n'/\\n}; s=${s//$'\r'/\\r}; s=${s//$'\t'/\\t}
   printf '"%s"' "$s"
@@ -67,8 +70,11 @@ jbool() { if [ "${1-}" = 1 ] || [ "${1-}" = true ]; then printf true; else print
 
 # Replace long hex/base64 runs: an amaru error about a key file must never echo
 # its bytes. Paths and short words pass.
+# Anything that could be key bytes: any run of 32+ hex, base64 or bech32
+# characters (a 32-byte key is 64 hex or 44 base64), and lists of 16+ numbers
+# (a byte array). Errors lose long ids too; that is the price.
 redact() {
-  sed -E 's/[0-9A-Fa-f]{40,}/<redacted>/g; s/[A-Za-z0-9+\/]{60,}={0,2}/<redacted>/g' | cut -c1-300
+  sed -E 's/[A-Za-z0-9+\/_-]{32,}={0,2}/<redacted>/g; s/([0-9]{1,3}[[:space:]]*,[[:space:]]*){15,}[0-9]{1,3}/<redacted>/g' | cut -c1-300
 }
 
 # ---- time and slots -------------------------------------------------------
@@ -127,6 +133,7 @@ json_str() { sed -nE "s/^[[:space:]]*\"$1\":[[:space:]]*\"([^\"]*)\"[,]?[[:space
 probe_tip() {
   local out
   PROBE_SLOT=""; PROBE_RESOLVED=""; PROBE_ERR=""
+  case "$1" in -*) PROBE_ERR="refused: target starts with '-'"; return 0 ;; esac
   out=$(mktemp)
   timeout 30 amaru peer probe "$1" --tip --network "$NETWORK" --json --timeout 10s >"$out" 2>/dev/null
   PROBE_SLOT=$(awk '/"tip"[[:space:]]*:/{t=1} t && /"slot"/{gsub(/[^0-9]/,""); print; exit}' "$out")

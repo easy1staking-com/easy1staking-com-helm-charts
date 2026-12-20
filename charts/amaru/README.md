@@ -1136,13 +1136,16 @@ kubectl exec <pod> -c amaru -- bash /scripts/<name> --help
 | `disk-status [--warn-pct 85]` | ledger and chain database sizes, and how full the volume is | any node |
 
 **Exit codes: 0 OK, 1 a problem found, 2 could not check.** Only 0 means yes.
+A number with a leading zero is refused (exit 2), and so is a reference relay
+that does not answer in `tip-check`.
 Every script takes `--json` and prints one JSON object.
 
 What they are careful about:
 
 - **No key material is ever printed.** `keys-check` prints file names, sizes and
   sha256 digests; pool ids and opcert fields are public. Error text passed through
-  from Amaru is filtered for long hex and base64 runs before it is printed.
+  from Amaru is filtered before it is printed: any run of 32 or more hex, base64
+  or bech32 characters, and any list of 16 or more numbers, becomes `<redacted>`.
 - **They write nothing** beyond their own temp files in `/tmp`, and send nothing
   except a chain-sync handshake with a tip query (`amaru peer probe --tip`) to
   this node and to its peers or reference relays.

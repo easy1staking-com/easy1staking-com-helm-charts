@@ -2,15 +2,21 @@
 {{- /*
   Read-only operator scripts, mounted at /scripts in every node's amaru
   container: kubectl exec <pod> -c amaru -- bash /scripts/<name> [--json].
-  Sources live in files/scripts/. scripts.env is sourced by bash, so every
-  value spliced into it is validated or single-quoted here.
+  Sources live in files/scripts/. scripts.env is sourced by bash, and squote
+  does not escape an embedded quote, so every value spliced into it is
+  validated against a quote-free character set first.
 */ -}}
+{{- range $k, $v := dict "network" .Values.network "config.dataDir" .Values.config.dataDir "config.ledgerDir" .Values.config.ledgerDir "config.chainDir" .Values.config.chainDir }}
+{{- if not (regexMatch "^[A-Za-z0-9_./-]+$" (toString $v)) }}
+{{- fail (printf "%s may contain only letters, digits and _ . / - (the operator scripts source it from a shell file), got %q" $k (toString $v)) }}
+{{- end }}
+{{- end }}
 {{- $refs := .Values.scripts.referencePeers | default list }}
 {{- if not (kindIs "slice" $refs) }}
 {{- fail (printf "scripts.referencePeers must be a list of host:port, got %v" $refs) }}
 {{- end }}
 {{- range $r := $refs }}
-{{- if not (regexMatch "^([A-Za-z0-9.-]+|\\[[0-9A-Fa-f:.]+\\]):[0-9]{1,5}$" (toString $r)) }}
+{{- if not (regexMatch "^([A-Za-z0-9][A-Za-z0-9.-]*|\\[[0-9A-Fa-f:.]+\\]):[0-9]{1,5}$" (toString $r)) }}
 {{- fail (printf "scripts.referencePeers entries must be host:port or [ipv6]:port, got %q" (toString $r)) }}
 {{- end }}
 {{- end }}

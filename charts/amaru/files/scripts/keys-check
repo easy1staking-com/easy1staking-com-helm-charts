@@ -105,7 +105,9 @@ if [ "$SKIP_REG" = 0 ] && [ -r "$KEYS_DIR/vrf.skey" ]; then
 fi
 
 CERT_HEX=""; [ -n "$CERT_POOL" ] && CERT_HEX=$(pool_hex "$CERT_POOL")
-if [ -n "$REG_POOL" ] && [ -n "$CERT_POOL" ] && [ "$REG_POOL" != "$CERT_POOL" ]; then
+# Compared as hex: the two commands need not print the id in the same encoding.
+REG_HEX=""; [ -n "$REG_POOL" ] && REG_HEX=$(pool_hex "$REG_POOL")
+if [ -n "$REG_POOL" ] && [ -n "$CERT_POOL" ] && { [ -z "$REG_HEX" ] || [ "$REG_HEX" != "$CERT_HEX" ]; }; then
   PROBLEMS+=("the VRF key is registered to $REG_POOL, but node.cert belongs to $CERT_POOL")
 fi
 if [ -n "$EXPECT" ]; then
