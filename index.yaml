@@ -3,6 +3,16 @@ entries:
   amaru:
   - apiVersion: v2
     appVersion: v10.11.20261204
+    created: "2026-12-20T21:49:29.691911096Z"
+    description: A Helm chart for the Amaru Cardano node (relay)
+    digest: f0c5f9762a8227d473daeffe9b02690203e45faf29bf05a503818b7dc797f209
+    name: amaru
+    type: application
+    urls:
+    - https://github.com/easy1staking-com/easy1staking-com-helm-charts/releases/download/amaru-0.0.1-alpha.30/amaru-0.0.1-alpha.30.tgz
+    version: 0.0.1-alpha.30
+  - apiVersion: v2
+    appVersion: v10.11.20261204
     created: "2026-12-20T21:45:56.904721677Z"
     description: A Helm chart for the Amaru Cardano node (relay)
     digest: d6fdd2b0bd6a87eebe39286144301e7faee19692e534ad784dbf7ffc8dc4c9b5
@@ -292,6 +302,26 @@ entries:
     - https://github.com/easy1staking-com/easy1staking-com-helm-charts/releases/download/amaru-0.0.1-alpha.1/amaru-0.0.1-alpha.1.tgz
     version: 0.0.1-alpha.1
   amaru-monitoring:
+  - apiVersion: v2
+    appVersion: 1.0.0
+    created: "2026-12-20T21:49:29.92186317Z"
+    description: A Helm chart for Amaru Cardano Node monitoring and alerting
+    digest: 5e4e88b152ee825ac9e3b22bcab5b04683d12de22a32af9c73825762bb994445
+    home: https://github.com/txpipe/amaru
+    keywords:
+    - cardano
+    - blockchain
+    - amaru
+    - monitoring
+    - grafana
+    - prometheus
+    maintainers:
+    - name: easy1staking
+    name: amaru-monitoring
+    type: application
+    urls:
+    - https://github.com/easy1staking-com/easy1staking-com-helm-charts/releases/download/amaru-monitoring-0.4.2/amaru-monitoring-0.4.2.tgz
+    version: 0.4.2
   - apiVersion: v2
     appVersion: 1.0.0
     created: "2026-12-17T22:12:28.198209453Z"
@@ -1629,4 +1659,4 @@ entries:
     urls:
     - https://github.com/easy1staking-com/easy1staking-com-helm-charts/releases/download/sundae-scooper-v2-0.1.0-alpha.1/sundae-scooper-v2-0.1.0-alpha.1.tgz
     version: 0.1.0-alpha.1
-generated: "2026-12-20T21:45:56.90519004Z"
+generated: "2026-12-20T21:49:29.922719189Z"
