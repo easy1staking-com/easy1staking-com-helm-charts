@@ -403,6 +403,21 @@ spec:
             - name: OTEL_METRIC_EXPORT_INTERVAL
               value: {{ $intervalMs | quote }}
               {{- end }}
+            {{- if $.Values.scripts.enabled }}
+            {{- /* For the operator scripts at /scripts: this node's identity and
+                   its fixed peers exactly as rendered into --peer above.
+                   OPS_, never AMARU_, so Amaru itself never reads them. */}}
+            {{- $opsPeers := list }}
+            {{- range $p := $peers }}{{ if $p }}{{ $opsPeers = append $opsPeers (toString $p) }}{{ end }}{{ end }}
+            - name: OPS_NODE_NAME
+              value: {{ $attributes.name | toString | quote }}
+            - name: OPS_NODE_TYPE
+              value: {{ $type | quote }}
+            - name: OPS_NODE_PORT
+              value: {{ $attributes.port | toString | quote }}
+            - name: OPS_NODE_PEERS
+              value: {{ join " " $opsPeers | quote }}
+            {{- end }}
           ports:
             - name: node
               containerPort: {{ $attributes.port }}
@@ -448,6 +463,11 @@ spec:
               mountPath: /var/lib/amaru
             - name: amaru-tmp
               mountPath: /tmp
+            {{- if $.Values.scripts.enabled }}
+            - name: amaru-scripts
+              mountPath: /scripts
+              readOnly: true
+            {{- end }}
             {{- if and $isBp (not $attributes.sleep) }}
             {{- /* The forging keys: this container only, read-only, never
                    while sleeping. See the forging-keys volume below. */}}
@@ -513,6 +533,15 @@ spec:
           emptyDir: {}
         - name: amaru-tmp
           emptyDir: {}
+        {{- if $.Values.scripts.enabled }}
+        {{- /* Read-only operator scripts (README "Operator scripts"). Mounted as
+               a directory, not subPath, so editing them updates the files in
+               place within about a minute and restarts nothing. */}}
+        - name: amaru-scripts
+          configMap:
+            name: "amaru-scripts-{{ $.Release.Name }}"
+            defaultMode: 0555
+        {{- end }}
         {{- if $.Values.config.mithrilSync.enabled }}
         - name: amaru-mithril
           configMap:

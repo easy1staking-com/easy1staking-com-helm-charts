@@ -223,6 +223,21 @@ config:
     enabled: false
     port: 8090
 
+# Read-only operator scripts, mounted at /scripts in every node's amaru
+# container (README "Operator scripts"):
+#   kubectl exec <pod> -c amaru -- bash /scripts/<name> [--json] [--help]
+# leader-schedule, safe-to-restart, kes-status, keys-check, peers-check,
+# tip-check, epoch-info, disk-status. Exit 0 OK, 1 problem, 2 could not check.
+# None writes anything; none prints key material.
+#
+# Turning this on (or off) changes the pod template, so every node restarts
+# once. Editing the scripts later restarts nothing.
+scripts:
+  enabled: true
+  # Relays tip-check compares this node's tip against, as host:port. Empty:
+  # the wall clock only (mainnet, preprod, preview).
+  referencePeers: []
+
 # ServiceMonitor for kube-prometheus-stack.
 #
 # Default off. A ServiceMonitor is a CRD-typed object, so rendering one on a

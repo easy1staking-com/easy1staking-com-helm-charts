@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# disk-status [--warn-pct 85] [--json]
+. "${SCRIPTS_DIR:-/scripts}/_lib.sh"
+
+usage() {
+  cat <<'EOF'
+disk-status [--warn-pct 85] [--json]
+
+Size of the ledger and chain databases (du), and the filesystem holding the data
+directory (df): size, used, available, percent used.
+
+Exit: 0 under --warn-pct, 1 at or over it, 2 could not check.
+EOF
+}
+
+WARN=85
+while [ $# -gt 0 ]; do
+  common_flag "$1" && { shift; continue; }
+  case "$1" in
+    --warn-pct) need_value "$@"; WARN=$2; shift 2 ;;
+    *) die2 "unknown argument: $1" ;;
+  esac
+done
+is_uint "$WARN" && [ "$WARN" -le 100 ] || die2 "--warn-pct must be 0..100"
+[ -d "$DATA_DIR" ] || die2 "$DATA_DIR does not exist"
+
+kib() { [ -e "$1" ] && du -sk "$1" 2>/dev/null | cut -f1; }
+L=$(kib "$LEDGER_DIR"); C=$(kib "$CHAIN_DIR")
+read -r SIZE USED AVAIL < <(df -Pk "$DATA_DIR" | awk 'NR==2{print $2, $3, $4}')
+is_uint "${SIZE:-}" || die2 "df gave no figures for $DATA_DIR"
+# As df computes it: used / (used + available). Reserved blocks are not
+# available to the non-root node, so used / size would understate it.
+[ $((USED + AVAIL)) -gt 0 ] || die2 "df reports a zero-size filesystem for $DATA_DIR"
+PCT=$(( (USED * 100 + USED + AVAIL - 1) / (USED + AVAIL) ))
+BAD=0; [ "$PCT" -ge "$WARN" ] && BAD=1
+gib() { [ -n "$1" ] && awk -v k="$1" 'BEGIN{printf "%.1f GiB", k/1048576}' || echo "absent"; }
+
+if [ "$JSON" = 1 ]; then
+  printf '{"script":"disk-status","node":%s,"status":"%s","ledger_kib":%s,"chain_kib":%s,"fs_size_kib":%s,"fs_used_kib":%s,"fs_avail_kib":%s,"fs_used_pct":%s,"warn_pct":%s}\n' \
+    "$(jstr "$NODE_NAME")" "$( [ "$BAD" = 1 ] && echo problem || echo ok)" "$(jnum "$L")" "$(jnum "$C")" "$SIZE" "$USED" "$AVAIL" "$PCT" "$WARN"
+else
+  echo "ledger.db $(gib "$L"), chain.db $(gib "$C")"
+  echo "$DATA_DIR filesystem: $(gib "$USED") used of $(gib "$SIZE"), $(gib "$AVAIL") free, ${PCT}% used (warn at ${WARN}%)"
+  [ "$BAD" = 1 ] && echo "PROBLEM: ${PCT}% used"
+fi
+exit "$BAD"

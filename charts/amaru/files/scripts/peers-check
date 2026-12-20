@@ -1,0 +1,170 @@
+#!/usr/bin/env bash
+# peers-check [--samples 5] [--interval 1] [--no-probe] [--json]
+. "${SCRIPTS_DIR:-/scripts}/_lib.sh"
+
+usage() {
+  cat <<'EOF'
+peers-check [--samples 5] [--interval 1] [--no-probe] [--json]
+
+For each fixed peer the chart gave this node (its --peer list):
+  (a) what the name resolves to now (getent);
+  (b) whether `amaru peer probe --tip` answers, and its tip against ours;
+  (c) whether this node holds an ESTABLISHED connection to a CURRENT address of
+      the peer, read from /proc/net/tcp and tcp6 (the pod's own sockets), over
+      --samples reads --interval seconds apart. Any port counts, so a duplex
+      connection the peer opened to us counts too.
+
+Why (c): Amaru resolves a fixed peer's hostname once and keeps the address until
+it restarts. When the peer's pod is replaced and gets a new IP, this node keeps
+dialling the old one. A connection attempt to an address the name no longer
+resolves to is reported as dialing-old-address.
+
+Limits: an old-address dial is only visible while an attempt is in flight. An
+inbound duplex connection from the peer's NEW address counts as connected even
+if Amaru's own fixed-peer slot still points at the old one.
+
+Exit: 0 every peer connected at a current address, 1 a peer is not (or does not
+resolve), 2 could not check.
+EOF
+}
+
+SAMPLES=5; INTERVAL=1; PROBE=1
+while [ $# -gt 0 ]; do
+  common_flag "$1" && { shift; continue; }
+  case "$1" in
+    --samples) need_value "$@"; SAMPLES=$2; shift 2 ;;
+    --interval) need_value "$@"; INTERVAL=$2; shift 2 ;;
+    --no-probe) PROBE=0; shift ;;
+    *) die2 "unknown argument: $1" ;;
+  esac
+done
+is_uint "$SAMPLES" && [ "$SAMPLES" -ge 1 ] || die2 "--samples must be 1 or more"
+is_uint "$INTERVAL" || die2 "--interval must be a whole number of seconds"
+[ -r /proc/net/tcp ] || die2 "/proc/net/tcp is not readable"
+
+read -r -a PEERS <<< "$NODE_PEERS"
+
+# Normalise an address: IPv4 dotted; IPv4-mapped IPv6 to dotted; other IPv6
+# to 8 full lowercase groups. Reads addresses on stdin, one per line.
+norm() {
+  perl -ne '
+    chomp; next unless length;
+    if (/^\d+\.\d+\.\d+\.\d+$/) { print "$_\n"; next }
+    my $a = lc $_; $a =~ s/%.*//;
+    my ($l, $r) = split /::/, $a, 2;
+    my @l = length $l ? split /:/, $l : (); my @r = defined $r && length $r ? split /:/, $r : ();
+    if (@r && $r[-1] =~ /\./) { my @o = split /\./, pop @r; push @r, sprintf("%x", $o[0]*256+$o[1]), sprintf("%x", $o[2]*256+$o[3]) }
+    elsif (!defined $r && @l && $l[-1] =~ /\./) { my @o = split /\./, pop @l; push @l, sprintf("%x", $o[0]*256+$o[1]), sprintf("%x", $o[2]*256+$o[3]) }
+    my @g = defined $r ? (@l, ("0") x (8 - @l - @r), @r) : @l;
+    @g = map { sprintf "%04x", hex } @g;
+    if (join(":", @g[0..5]) eq "0000:0000:0000:0000:0000:ffff") { printf "%d.%d.%d.%d\n", hex($g[6])>>8, hex($g[6])&255, hex($g[7])>>8, hex($g[7])&255; next }
+    print join(":", @g), "\n";'
+}
+
+# "state ip port" for every socket in the pod's tcp tables (state in hex:
+# 01 ESTABLISHED, 02 SYN_SENT). Kernel words are little-endian.
+sockets() {
+  perl -e '
+    for my $f ("/proc/net/tcp", "/proc/net/tcp6") {
+      open(my $h, "<", $f) or next; <$h>;
+      while (<$h>) {
+        my @x = split; my ($ra, $rp) = split /:/, $x[2]; my $st = $x[3];
+        my $ip;
+        if (length $ra == 8) { $ip = join ".", reverse map { hex } unpack("(A2)4", $ra) }
+        else {
+          my @w = map { join "", reverse unpack("(A2)4", $_) } unpack("(A8)4", $ra);
+          my @g = map { lc } unpack("(A4)8", join "", @w);
+          if (join(":", @g[0..5]) eq "0000:0000:0000:0000:0000:ffff") {
+            $ip = sprintf "%d.%d.%d.%d", hex($g[6])>>8, hex($g[6])&255, hex($g[7])>>8, hex($g[7])&255 }
+          else { $ip = join ":", @g }
+        }
+        printf "%s %s %d\n", $st, $ip, hex $rp;
+      }
+    }'
+}
+
+# Sample the socket table.
+EST=$(mktemp); SYN=$(mktemp); trap 'rm -f "$EST" "$SYN"' EXIT
+for ((i = 1; i <= SAMPLES; i++)); do
+  sockets | awk '$1=="01"{print $2}' >>"$EST"
+  sockets | awk '$1=="02"{print $2" "$3}' >>"$SYN"
+  [ "$i" -lt "$SAMPLES" ] && sleep "$INTERVAL"
+done
+sort -u -o "$EST" "$EST"; sort -u -o "$SYN" "$SYN"
+
+OWN=""; OWN_ERR=""
+if [ "$PROBE" = 1 ]; then own_tip; OWN=$PROBE_SLOT; OWN_ERR=$PROBE_ERR; fi
+
+# Every address any listed peer resolves to, so an attempt to another peer is
+# never mistaken for an old address.
+ALLRES=$(mktemp); trap 'rm -f "$EST" "$SYN" "$ALLRES"' EXIT
+split_peer() { # host:port or [v6]:port -> HOST PORT
+  local p=$1
+  if [[ "$p" =~ ^\[(.*)\]:([0-9]+)$ ]]; then HOST=${BASH_REMATCH[1]}; PPORT=${BASH_REMATCH[2]}
+  elif [[ "$p" =~ ^(.*):([0-9]+)$ ]]; then HOST=${BASH_REMATCH[1]}; PPORT=${BASH_REMATCH[2]}
+  else HOST=$p; PPORT=3001; fi
+}
+# A literal address is used as is: getent applies AI_ADDRCONFIG, which hides
+# IPv6 answers in a pod with no non-loopback IPv6 address, literals included.
+resolve() {
+  if [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ || "$1" == *:* ]]; then printf '%s\n' "$1" | norm
+  else getent ahosts "$1" 2>/dev/null | awk '{print $1}' | norm | sort -u; fi
+}
+for p in "${PEERS[@]}"; do split_peer "$p"; resolve "$HOST" >>"$ALLRES"; done
+sort -u -o "$ALLRES" "$ALLRES"
+
+BAD=0; OUT_H=""; OUT_J=""; sep=""
+for p in "${PEERS[@]}"; do
+  split_peer "$p"
+  mapfile -t RES < <(resolve "$HOST")
+  STATUS=not-connected; CONNECTED_TO=""; OLD=""; DIALING=""
+  if [ ${#RES[@]} -eq 0 ]; then
+    STATUS=unresolved
+  else
+    for ip in "${RES[@]}"; do grep -qxF "$ip" "$EST" && { CONNECTED_TO=$ip; break; }; done
+    if [ -n "$CONNECTED_TO" ]; then STATUS=connected
+    else
+      while read -r ip port; do
+        [ "$port" = "$PPORT" ] || continue
+        if printf '%s\n' "${RES[@]}" | grep -qxF "$ip"; then DIALING+="$ip "
+        elif ! grep -qxF "$ip" "$ALLRES"; then OLD+="$ip "
+        fi
+      done <"$SYN"
+      [ -n "$OLD" ] && STATUS=dialing-old-address
+    fi
+  fi
+  [ "$STATUS" = connected ] || BAD=1
+
+  PS=""; PE=""; LAG=""
+  if [ "$PROBE" = 1 ]; then
+    probe_tip "$p"; PS=$PROBE_SLOT; PE=$PROBE_ERR
+    [ -n "$PS" ] && [ -n "$OWN" ] && LAG=$((PS - OWN))
+  fi
+
+  OUT_J+="$sep{\"peer\":$(jstr "$p"),\"resolves_to\":["; s2=""
+  for ip in "${RES[@]}"; do OUT_J+="$s2$(jstr "$ip")"; s2=","; done
+  OUT_J+="],\"status\":$(jstr "$STATUS"),\"connected_to\":$( [ -n "$CONNECTED_TO" ] && jstr "$CONNECTED_TO" || echo null)"
+  OUT_J+=",\"dialing_old\":$(jstr "${OLD% }"),\"dialing_current\":$(jstr "${DIALING% }")"
+  OUT_J+=",\"probe_tip_slot\":$(jnum "$PS"),\"probe_error\":$( [ -n "$PE" ] && jstr "$PE" || echo null),\"tip_ahead_of_ours_slots\":$(jnum "$LAG")}"; sep=","
+
+  line="  $p -> ${RES[*]:-(no address)}: $STATUS"
+  [ -n "$CONNECTED_TO" ] && line+=" ($CONNECTED_TO)"
+  [ -n "$OLD" ] && line+=" — dialling ${OLD% } which the name no longer resolves to: restart this node"
+  [ -n "$DIALING" ] && [ "$STATUS" != connected ] && line+=" — attempt in flight to ${DIALING% }"
+  if [ "$PROBE" = 1 ]; then
+    if [ -n "$PS" ]; then line+="; probe tip $PS"; [ -n "$LAG" ] && line+=" ($LAG vs ours)"; else line+="; probe: $PE"; fi
+  fi
+  OUT_H+="$line"$'\n'
+done
+
+if [ "$JSON" = 1 ]; then
+  printf '{"script":"peers-check","node":%s,"status":"%s","samples":%s,"own_tip_slot":%s,"own_tip_error":%s,"peers":[%s]}\n' \
+    "$(jstr "$NODE_NAME")" "$( [ "$BAD" = 1 ] && echo problem || echo ok)" "$SAMPLES" "$(jnum "$OWN")" \
+    "$( [ -n "$OWN_ERR" ] && jstr "$OWN_ERR" || echo null)" "$OUT_J"
+else
+  echo "node $NODE_NAME: ${#PEERS[@]} fixed peer(s); own tip ${OWN:-unknown${OWN_ERR:+ ($OWN_ERR)}}"
+  [ ${#PEERS[@]} -eq 0 ] && echo "  (no fixed peers configured)"
+  printf '%s' "$OUT_H"
+  [ "$BAD" = 1 ] && echo "PROBLEM: not every fixed peer is connected at its current address"
+fi
+exit "$BAD"

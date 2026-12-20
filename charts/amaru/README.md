@@ -59,6 +59,22 @@ helm install amaru ./charts/amaru -f ./charts/amaru/values-mainnet.yaml
 The chart renders a complete working relay out of the box. Switching network is
 only the `network` value; the three presets contain nothing else.
 
+## Upgrading to 0.0.1-alpha.30: operator scripts
+
+`0.0.1-alpha.30` mounts eight read-only operator scripts at `/scripts` in every
+node's `amaru` container; see *Operator scripts*. `scripts.enabled` is `true` by
+default. The default image is unchanged.
+
+**Every node restarts once.** The scripts arrive as a new volume, a new mount
+and four `OPS_*` variables, which changes the pod template. On a block producer,
+pick the moment: on the release you are leaving there is no `safe-to-restart` yet,
+so check the leader schedule another way first. After this upgrade, editing the
+scripts restarts nothing. With `scripts.enabled: false`, this release changes
+no pod relative to alpha.29.
+
+Coming from 0.0.1-alpha.28 or earlier, this one restart also brings in
+alpha.29's readiness change; there is no need to stop at alpha.29 first.
+
 ## Upgrading to 0.0.1-alpha.29: readiness without connecting
 
 `0.0.1-alpha.29` replaces the tcp-connect readiness probe with one that checks
@@ -858,6 +874,9 @@ signal is the `remainingKESPeriods` gauge, which Amaru exports
 over OTLP only on a node with credentials. The name it takes on the sidecar's
 Prometheus endpoint has not been measured by this chart.
 
+`kes-status` (see *Operator scripts*) reads the expiry from the certificate and
+the wall clock, and exits 1 within `--warn-days` of it.
+
 ### Double forging: what the chart does and does not guarantee
 
 Amaru does not detect two nodes forging with the same keys. RocksDB's lock
@@ -1094,6 +1113,68 @@ delete the pod with `kubectl delete pod amaru-<name>-0`; the StatefulSet
 recreates it from the reverted template. On a block producer, delete it
 normally and never with `--force`: see "Double forging" above.
 
+## Operator scripts
+
+Eight read-only scripts at `/scripts` in the `amaru` container of every node,
+for the questions an operator asks before touching a node:
+
+```bash
+kubectl exec <pod> -c amaru -- bash /scripts/safe-to-restart
+kubectl exec <pod> -c amaru -- bash /scripts/leader-schedule next --json
+kubectl exec <pod> -c amaru -- bash /scripts/<name> --help
+```
+
+| Script | Answers | Needs |
+|---|---|---|
+| `leader-schedule [current\|next\|<epoch>]` | this pool's leader slots, in UTC, and time to the next one | block producer |
+| `safe-to-restart [--min-minutes 10] [--margin-minutes 2]` | is the next leader slot far enough away; if not, when it is safe again and how long that window lasts | block producer (a relay always says safe) |
+| `kes-status [--warn-days 14]` | KES period, opcert counter, periods left, expiry in UTC | block producer |
+| `keys-check [--expect-pool-id <id>] [--skip-registration]` | what is in `/keys` (name, size, sha256), the opcert's pool, and the pool the VRF key is registered to | block producer |
+| `peers-check` | each fixed peer: what it resolves to now, whether it answers, and whether this node holds a connection to a current address | any node |
+| `tip-check [--ref host:port]` | this node's tip against the wall clock and reference relays | any node |
+| `epoch-info` | epoch, slot in epoch, time to the boundary, when the next schedule is fixed | any node |
+| `disk-status [--warn-pct 85]` | ledger and chain database sizes, and how full the volume is | any node |
+
+**Exit codes: 0 OK, 1 a problem found, 2 could not check.** Only 0 means yes.
+A number with a leading zero is refused (exit 2), and so is a reference relay
+that does not answer in `tip-check`.
+Every script takes `--json` and prints one JSON object.
+
+What they are careful about:
+
+- **No key material is ever printed.** `keys-check` prints file names, sizes and
+  sha256 digests; pool ids and opcert fields are public. Error text passed through
+  from Amaru is filtered before it is printed: any run of 32 or more hex, base64
+  or bech32 characters, and any list of 16 or more numbers, becomes `<redacted>`.
+- **They write nothing** beyond their own temp files in `/tmp`, and send nothing
+  except a chain-sync handshake with a tip query (`amaru peer probe --tip`) to
+  this node and to its peers or reference relays.
+- **The schedule scripts open the databases read-only beside the running node.**
+  `amaru pool schedule inspect` runs in the same container as the node and shares
+  its memory limit. How much memory it needs has not been measured, so those
+  scripts refuse to run with less than 2048 MiB of headroom under the container's
+  limit (`--min-free-mem-mib` changes the threshold, `--ignore-memory` skips the
+  check), rather than risk getting the node OOM-killed.
+- **The next epoch's schedule is refused until it is fixed.** The candidate nonce
+  stops changing 4k/f slots before the epoch ends (2 days on mainnet and
+  preprod, 9.6 hours on preview). Amaru labels the next epoch's nonce
+  *speculative* until the epoch starts, even after that point, so the scripts
+  compute the freeze point themselves and say so in the output.
+- **`kes-status` reads the KES period from the wall clock** on mainnet, preprod
+  and preview, so a node that is behind cannot understate how far the key has
+  aged. On any other network it falls back to the node's own tip.
+- **`peers-check` exists because Amaru resolves a fixed peer's name once** and
+  keeps the address until it restarts. When a peer's pod is replaced and gets a
+  new IP, this node keeps dialling the old one; the script reports that as
+  `dialing-old-address`. It reads the pod's own `/proc/net/tcp` and `tcp6`. Two
+  limits: an attempt to the old address is visible only while one is in flight,
+  and an inbound connection from the peer's new address counts as connected even
+  if Amaru's own dial still points at the old one.
+
+The scripts read the network, data paths and reference relays from the chart, and
+the node's name, type, port and fixed peers from `OPS_NODE_*` variables on the
+container. Amaru reads only `AMARU_*` variables, so it never sees them.
+
 ## Debugging
 
 Set `sleep: true` on a node to start the pod idle, with the databases mounted
@@ -1141,5 +1222,7 @@ databases for a network.
 | `nodes[].sleep` | unset | start idle for debugging |
 | `config.historicalBlocks` | `false` | `node bootstrap --historical-blocks` on a fresh volume; needs an image with the flag; on mainnet needs `volumeSize` — see *Historical blocks* |
 | `nodes[].historicalBlocks` | unset | per-node override of `config.historicalBlocks` |
+| `scripts.enabled` | `true` | mount the operator scripts at `/scripts`; changing it restarts every node — see *Operator scripts* |
+| `scripts.referencePeers` | `[]` | `host:port` relays `tip-check` compares against; anything else fails the render |
 | `otelCollector.enabled` | `true` | the only metrics path |
 | `serviceMonitor.enabled` | `true` | needs the Prometheus Operator CRDs |

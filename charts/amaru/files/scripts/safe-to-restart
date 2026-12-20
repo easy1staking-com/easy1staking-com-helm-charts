@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# safe-to-restart [--min-minutes 10] [--margin-minutes 2] [--json] [--min-free-mem-mib N] [--ignore-memory]
+. "${SCRIPTS_DIR:-/scripts}/_lib.sh"
+
+usage() {
+  cat <<'EOF'
+safe-to-restart [--min-minutes 10] [--margin-minutes 2] [--json] [--min-free-mem-mib N] [--ignore-memory]
+
+Minutes until this block producer's next leader slot, over the current epoch and,
+once its nonce is frozen, the next one. Under --min-minutes it also says when it
+is safe again (that slot plus --margin-minutes, for the block to propagate) and
+how long that window lasts before the slot after it.
+
+ONLY EXIT 0 MEANS SAFE. 1 = a leader slot is within --min-minutes, 2 = could not
+check (treat it as not safe). On a node without /keys: exit 0, not a block producer.
+EOF
+}
+
+MIN=10; MARGIN=2
+while [ $# -gt 0 ]; do
+  common_flag "$1" && { shift; continue; }
+  case "$1" in
+    --min-minutes) need_value "$@"; MIN=$2; shift 2 ;;
+    --margin-minutes) need_value "$@"; MARGIN=$2; shift 2 ;;
+    --min-free-mem-mib) need_value "$@"; MIN_FREE_MEM_MIB=$2; shift 2 ;;
+    --ignore-memory) IGNORE_MEMORY=1; shift ;;
+    *) die2 "unknown argument: $1" ;;
+  esac
+done
+is_uint "$MIN" || die2 "--min-minutes must be a whole number"
+is_uint "$MARGIN" || die2 "--margin-minutes must be a whole number"
+is_uint "$MIN_FREE_MEM_MIB" || die2 "--min-free-mem-mib must be a whole number"
+
+if [ ! -d "$KEYS_DIR" ]; then
+  if [ "$JSON" = 1 ]; then
+    printf '{"script":"safe-to-restart","node":%s,"status":"ok","block_producer":false,"safe":true,"message":"not a block producer"}\n' "$(jstr "$NODE_NAME")"
+  else
+    echo "safe-to-restart: not a block producer (no keys mounted); restarting forges nothing"
+  fi
+  exit 0
+fi
+[ "$NET_KNOWN" = 1 ] || die2 "needs a built-in network (mainnet, preprod, preview) to place slots in time"
+[ -r "$KEYS_DIR/vrf.skey" ] || die2 "$KEYS_DIR/vrf.skey is not readable"
+
+memory_guard
+NOW=$(now); WALL=$(wall_slot); CUR=$(slot_epoch "$WALL")
+OUT=$(mktemp); trap 'rm -f "$OUT"' EXIT
+
+schedule_inspect "$CUR" "$OUT" || die2 "current epoch $CUR: $SCHED_ERR"
+mapfile -t ALL < <(schedule_slots "$OUT")
+HORIZON=$(( $(epoch_start $((CUR + 1))) ))   # first slot NOT covered
+NEXT_EPOCH_NOTE=""
+if [ "$WALL" -ge "$(freeze_slot "$CUR")" ]; then
+  if schedule_inspect $((CUR + 1)) "$OUT"; then
+    mapfile -t -O "${#ALL[@]}" ALL < <(schedule_slots "$OUT")
+    HORIZON=$(epoch_start $((CUR + 2)))
+  else
+    NEXT_EPOCH_NOTE="next epoch's schedule unavailable: $SCHED_ERR"
+  fi
+fi
+
+# A slot that has just passed still counts until its block has had
+# --margin-minutes to propagate: asked 30 s after forging, the answer is no.
+UP=()
+for s in "${ALL[@]}"; do [ "$s" -gt $((WALL - MARGIN * 60)) ] && UP+=("$s"); done
+NEXT=${UP[0]:-}; AFTER=${UP[1]:-}
+
+# Covered until HORIZON. With no slot before it, the next slot is at least
+# that far away; if that is under the threshold and the next epoch is unknown,
+# we cannot say (exit 2).
+SAFE=1; MINS=""; UNKNOWN=0
+if [ -n "$NEXT" ]; then
+  SECS=$(( $(slot_time "$NEXT") - NOW )); MINS=$((SECS / 60))
+  [ "$SECS" -lt $((MIN * 60)) ] && SAFE=0
+else
+  SECS=$(( $(slot_time "$HORIZON") - NOW ))
+  [ "$SECS" -lt $((MIN * 60)) ] && UNKNOWN=1
+fi
+
+SAFE_FROM=""; WINDOW=""
+if [ "$SAFE" = 0 ]; then
+  SAFE_FROM=$(( $(slot_time "$NEXT") + MARGIN * 60 ))
+  if [ -n "$AFTER" ]; then WINDOW=$(( $(slot_time "$AFTER") - SAFE_FROM )); fi
+fi
+
+if [ "$JSON" = 1 ]; then
+  st=ok; [ "$SAFE" = 0 ] && st=problem; [ "$UNKNOWN" = 1 ] && st=error
+  printf '{"script":"safe-to-restart","node":%s,"status":"%s","block_producer":true,"safe":%s,"min_minutes":%s,' \
+    "$(jstr "$NODE_NAME")" "$st" "$( [ "$SAFE" = 1 ] && [ "$UNKNOWN" = 0 ] && echo true || echo false)" "$MIN"
+  if [ -n "$NEXT" ]; then
+    printf '"next_slot":%s,"next_slot_time":%s,"minutes_to_next_slot":%s,' "$NEXT" "$(jstr "$(utc "$(slot_time "$NEXT")")")" "$MINS"
+  else
+    printf '"next_slot":null,"no_slot_before":%s,' "$(jstr "$(utc "$(slot_time "$HORIZON")")")"
+  fi
+  if [ -n "$SAFE_FROM" ]; then
+    printf '"safe_from":%s,' "$(jstr "$(utc "$SAFE_FROM")")"
+    if [ -n "$WINDOW" ]; then printf '"window_seconds":%s,"window_shorter_than_threshold":%s,' "$WINDOW" "$( [ "$WINDOW" -lt $((MIN * 60)) ] && echo true || echo false)"; fi
+  fi
+  printf '"note":%s}\n' "$(jstr "$NEXT_EPOCH_NOTE")"
+else
+  if [ -n "$NEXT" ]; then
+    if [ "$SECS" -lt 0 ]; then
+      echo "leader slot $NEXT was $(dur $((-SECS))) ago, at $(utc "$(slot_time "$NEXT")"); its block may still be propagating"
+    else
+      echo "next leader slot: $NEXT at $(utc "$(slot_time "$NEXT")"), in $(dur "$SECS") ($MINS min; threshold $MIN min)"
+    fi
+  else
+    echo "no leader slot before $(utc "$(slot_time "$HORIZON")") (in $(dur "$SECS"))"
+  fi
+  [ -n "$NEXT_EPOCH_NOTE" ] && echo "note: $NEXT_EPOCH_NOTE"
+  if [ "$UNKNOWN" = 1 ]; then
+    echo "NOT SAFE (could not check): the schedule beyond $(utc "$(slot_time "$HORIZON")") is unknown and that is within $MIN min"
+  elif [ "$SAFE" = 0 ]; then
+    echo "NOT SAFE: wait until $(utc "$SAFE_FROM") (the slot plus ${MARGIN} min to propagate)"
+    if [ -n "$WINDOW" ]; then
+      echo "that window lasts $(dur "$WINDOW"), until the following slot at $(utc "$(slot_time "$AFTER")")"
+      [ "$WINDOW" -lt $((MIN * 60)) ] && echo "WARNING: that window is shorter than the $MIN min threshold"
+    fi
+  else
+    echo "SAFE to restart"
+  fi
+fi
+[ "$UNKNOWN" = 1 ] && exit 2
+[ "$SAFE" = 1 ] && exit 0 || exit 1

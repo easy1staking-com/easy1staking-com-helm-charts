@@ -116,10 +116,11 @@ alerts:
       labels: {}
       annotations: {}
 
-    epochTransition:
-      for: 10m
-      labels: {}
-      annotations: {}
+    # epochTransition: removed in 0.4.2. AmaruEpochTransitionDelay compared
+    # slotInEpoch with a fixed 430000: it fired on every healthy mainnet node
+    # in the last ~33 minutes of each epoch and could never fire on preview
+    # (86400-slot epochs). AmaruSyncStalled covers a node stuck at a rollover.
+    # A leftover epochTransition block in your values is ignored.
 
     # Observability alerts
     metricsMissing:

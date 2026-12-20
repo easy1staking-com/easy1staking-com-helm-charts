@@ -172,24 +172,6 @@ spec:
             {{- toYaml . | nindent 12 }}
             {{- end }}
 
-        - alert: AmaruEpochTransitionDelay
-          expr: |
-            (amaru_cardano_node_metrics_slotInEpoch_int{job="amaru"} > 430000) and
-            (amaru_cardano_node_metrics_slotInEpoch_int{job="amaru"} offset 5m > 430000)
-          for: {{ .Values.alerts.rules.epochTransition.for }}
-          labels:
-            severity: warning
-            component: amaru-node
-            {{- with .Values.alerts.rules.epochTransition.labels }}
-            {{- toYaml . | nindent 12 }}
-            {{- end }}
-          annotations:
-            summary: "Amaru node {{ "{{" }} $labels.namespace {{ "}}" }}/{{ "{{" }} $labels.node {{ "}}" }} stuck near epoch transition"
-            description: "Amaru node {{ "{{" }} $labels.namespace {{ "}}" }}/{{ "{{" }} $labels.node {{ "}}" }} has been stuck near epoch transition (slot {{ "{{" }} $value {{ "}}" }}) for more than {{ .Values.alerts.rules.epochTransition.for }}. This may indicate a sync issue during epoch rollover."
-            {{- with .Values.alerts.rules.epochTransition.annotations }}
-            {{- toYaml . | nindent 12 }}
-            {{- end }}
-
     - name: amaru-observability
       interval: {{ .Values.alerts.evaluationInterval }}
       rules:
