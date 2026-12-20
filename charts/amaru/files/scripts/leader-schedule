@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+# leader-schedule [current|next|<epoch>] [--json] [--min-free-mem-mib N] [--ignore-memory]
+# The pool's leader slots for an epoch, from `amaru pool schedule inspect`.
+. "${SCRIPTS_DIR:-/scripts}/_lib.sh"
+
+usage() {
+  cat <<'EOF'
+leader-schedule [current|next|<epoch>] [--json] [--min-free-mem-mib N] [--ignore-memory]
+
+Leader slots of this block producer's pool in one epoch (default: current), with
+each slot's UTC time, the next slot and the time until it.
+
+`next` is refused until the next epoch's nonce stops changing, 4k/f slots before
+the epoch ends; it says when that is. Amaru labels the next epoch's nonce
+SPECULATIVE until the epoch starts even after that point, so this script
+computes the freeze point itself.
+
+Reads /keys/vrf.skey (never prints it). On a node without /keys: exit 0.
+Exit: 0 schedule printed, 1 the VRF key matches no registered pool, 2 could not check.
+EOF
+}
+
+WHICH=current
+while [ $# -gt 0 ]; do
+  common_flag "$1" && { shift; continue; }
+  case "$1" in
+    --min-free-mem-mib) need_value "$@"; MIN_FREE_MEM_MIB=$2; shift 2 ;;
+    --ignore-memory) IGNORE_MEMORY=1; shift ;;
+    current|next) WHICH=$1; shift ;;
+    *) is_uint "$1" && { WHICH=$1; shift; } || die2 "unknown argument: $1" ;;
+  esac
+done
+is_uint "$MIN_FREE_MEM_MIB" || die2 "--min-free-mem-mib must be a whole number"
+
+require_keys_or_relay_exit
+[ -r "$KEYS_DIR/vrf.skey" ] || die2 "$KEYS_DIR/vrf.skey is not readable"
+
+NOW=$(now)
+CUR=""; WALL=""
+if [ "$NET_KNOWN" = 1 ]; then
+  WALL=$(wall_slot); CUR=$(slot_epoch "$WALL")
+fi
+case "$WHICH" in
+  current) [ -n "$CUR" ] && EPOCH=$CUR || EPOCH="" ;;
+  next) [ -n "$CUR" ] || die2 "'next' needs a built-in network (mainnet, preprod, preview); pass the epoch number"
+        EPOCH=$((CUR + 1)) ;;
+  *) EPOCH=$WHICH ;;
+esac
+
+# Next epoch: refuse before the nonce freeze; anything further ahead has no nonce.
+FROZEN=""
+if [ -n "$CUR" ] && [ -n "$EPOCH" ]; then
+  if [ "$EPOCH" -gt $((CUR + 1)) ]; then
+    die2 "epoch $EPOCH is more than one epoch ahead (current $CUR); its nonce does not exist yet"
+  fi
+  if [ "$EPOCH" -eq $((CUR + 1)) ]; then
+    F=$(freeze_slot "$CUR")
+    if [ "$WALL" -lt "$F" ]; then
+      FT=$(slot_time "$F")
+      if [ "$JSON" = 1 ]; then
+        printf '{"script":"leader-schedule","node":%s,"status":"not_yet_available","epoch":%s,"available_from":%s,"available_in_seconds":%s}\n' \
+          "$(jstr "$NODE_NAME")" "$EPOCH" "$(jstr "$(utc "$FT")")" "$((FT - NOW))"
+      else
+        echo "epoch $EPOCH: schedule not fixed yet. Its nonce stops changing at slot $F, $(utc "$FT") (in $(dur $((FT - NOW))))."
+      fi
+      exit 2
+    fi
+    FROZEN=1
+  fi
+fi
+
+memory_guard
+OUT=$(mktemp); trap 'rm -f "$OUT"' EXIT
+if ! schedule_inspect "${EPOCH:-$CUR}" "$OUT"; then
+  if printf '%s' "$SCHED_ERR" | grep -q 'no pool matching'; then
+    if [ "$JSON" = 1 ]; then
+      printf '{"script":"leader-schedule","node":%s,"status":"problem","error":%s}\n' "$(jstr "$NODE_NAME")" "$(jstr "$SCHED_ERR")"
+    else
+      echo "PROBLEM: $SCHED_ERR (the VRF key is not registered to any pool in that epoch's stake snapshot)"
+    fi
+    exit 1
+  fi
+  die2 "$SCHED_ERR"
+fi
+
+EPOCH=$(json_num epoch "$OUT")
+POOL=$(json_str pool_id "$OUT")
+SHARE=$(json_str share "$OUT")
+ACTIVE=$(json_num active_stake "$OUT")
+PSTAKE=$(json_num pool_stake "$OUT")
+mapfile -t SLOTS < <(schedule_slots "$OUT")
+[ -n "$EPOCH" ] || die2 "could not parse schedule inspect output"
+
+NEXT=""
+if [ -n "$WALL" ]; then
+  for s in "${SLOTS[@]}"; do [ "$s" -gt "$WALL" ] && { NEXT=$s; break; }; done
+fi
+
+if [ "$JSON" = 1 ]; then
+  printf '{"script":"leader-schedule","node":%s,"status":"ok","epoch":%s,"pool_id":%s,"share":%s,"active_stake":%s,"pool_stake":%s,' \
+    "$(jstr "$NODE_NAME")" "$EPOCH" "$(jstr "$POOL")" "$(jstr "$SHARE")" "$(jnum "$ACTIVE")" "$(jnum "$PSTAKE")"
+  printf '"nonce_frozen_speculative":%s,"slot_count":%s,' "$(jbool "$FROZEN")" "${#SLOTS[@]}"
+  if [ -n "$NEXT" ]; then
+    printf '"next_slot":%s,"next_slot_time":%s,"next_slot_in_seconds":%s,' "$NEXT" "$(jstr "$(utc "$(slot_time "$NEXT")")")" "$(( $(slot_time "$NEXT") - NOW ))"
+  else
+    printf '"next_slot":null,'
+  fi
+  printf '"slots":['
+  sep=""
+  for s in "${SLOTS[@]}"; do
+    if [ "$NET_KNOWN" = 1 ]; then t=$(jstr "$(utc "$(slot_time "$s")")"); else t=null; fi
+    printf '%s{"slot":%s,"time":%s}' "$sep" "$s" "$t"; sep=","
+  done
+  printf ']}\n'
+  exit 0
+fi
+
+echo "epoch $EPOCH  pool $POOL  stake share $SHARE  leader slots: ${#SLOTS[@]}"
+if [ -n "$FROZEN" ]; then
+  echo "!! NEXT EPOCH: the nonce is frozen, but Amaru still calls it SPECULATIVE until the epoch starts."
+  echo "!! A fork across the freeze point could still change it. Re-check after the boundary."
+fi
+for s in "${SLOTS[@]}"; do
+  if [ "$NET_KNOWN" = 1 ]; then
+    t=$(slot_time "$s"); mark=""
+    [ "$t" -le "$NOW" ] && mark="  (past)"
+    [ "$s" = "$NEXT" ] && mark="  <- next"
+    printf '  slot %s  %s%s\n' "$s" "$(utc "$t")" "$mark"
+  else
+    printf '  slot %s\n' "$s"
+  fi
+done
+if [ -n "$NEXT" ]; then
+  echo "next leader slot: $NEXT at $(utc "$(slot_time "$NEXT")"), in $(dur $(( $(slot_time "$NEXT") - NOW )))"
+elif [ -n "$WALL" ]; then
+  echo "no leader slot left in epoch $EPOCH"
+fi
+exit 0

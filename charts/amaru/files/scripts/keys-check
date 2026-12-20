@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# keys-check [--expect-pool-id <bech32|hex>] [--skip-registration] [--json] [--min-free-mem-mib N] [--ignore-memory]
+. "${SCRIPTS_DIR:-/scripts}/_lib.sh"
+
+usage() {
+  cat <<'EOF'
+keys-check [--expect-pool-id <bech32|hex>] [--skip-registration] [--json]
+           [--min-free-mem-mib N] [--ignore-memory]
+
+What is mounted at /keys, without ever printing a key:
+  - each file's name, size and sha256;
+  - the operational certificate's public fields (pool id from its cold key,
+    counter, KES start period);
+  - the pool the VRF key is registered to, from `amaru pool schedule inspect`
+    (skip with --skip-registration). It must be the certificate's pool.
+--expect-pool-id compares the certificate's pool id with yours (bech32 or hex).
+
+On a node without /keys: exit 0.
+Exit: 0 consistent, 1 a mismatch or an unregistered VRF key, 2 could not check.
+EOF
+}
+
+EXPECT=""; SKIP_REG=0
+while [ $# -gt 0 ]; do
+  common_flag "$1" && { shift; continue; }
+  case "$1" in
+    --expect-pool-id) need_value "$@"; EXPECT=$2; shift 2 ;;
+    --skip-registration) SKIP_REG=1; shift ;;
+    --min-free-mem-mib) need_value "$@"; MIN_FREE_MEM_MIB=$2; shift 2 ;;
+    --ignore-memory) IGNORE_MEMORY=1; shift ;;
+    *) die2 "unknown argument: $1" ;;
+  esac
+done
+is_uint "$MIN_FREE_MEM_MIB" || die2 "--min-free-mem-mib must be a whole number"
+
+require_keys_or_relay_exit
+
+# bech32 <-> hex for pool ids (pure perl: perl-base has no Bech32 module).
+# Prints lowercase hex of the payload, or nothing when the checksum is wrong.
+pool_hex() {
+  local id=$1
+  if [[ "$id" =~ ^[0-9a-fA-F]{56}$ ]]; then printf '%s' "${id,,}"; return; fi
+  perl -e '
+    my $s = lc shift; my $cs = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+    my $p = rindex($s, "1"); exit 1 if $p < 1;
+    my ($hrp, $data) = (substr($s, 0, $p), substr($s, $p + 1));
+    my @d; for my $c (split //, $data) { my $v = index($cs, $c); exit 1 if $v < 0; push @d, $v }
+    my @g = (0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3);
+    my $chk = 1;
+    for my $v ((map { ord($_) >> 5 } split //, $hrp), 0, (map { ord($_) & 31 } split //, $hrp), @d) {
+      my $b = $chk >> 25; $chk = (($chk & 0x1ffffff) << 5) ^ $v;
+      for my $i (0..4) { $chk ^= $g[$i] if (($b >> $i) & 1) }
+    }
+    exit 1 unless $chk == 1;
+    my @v = @d[0 .. $#d - 6]; my ($acc, $bits, $out) = (0, 0, "");
+    for my $x (@v) { $acc = ($acc << 5) | $x; $bits += 5;
+      while ($bits >= 8) { $bits -= 8; $out .= sprintf("%02x", ($acc >> $bits) & 255) } }
+    print $out;' "$id" 2>/dev/null
+}
+
+# Files: names, sizes, digests. Secret volumes use symlinks into ..data; skip
+# the dot entries and digest what each name resolves to.
+FILES_H=""; FILES_J=""; sep=""
+for f in "$KEYS_DIR"/*; do
+  [ -e "$f" ] || continue
+  n=${f##*/}
+  [ -f "$f" ] || continue
+  if [ -r "$f" ]; then
+    d=$(sha256sum < "$f" | cut -d' ' -f1); sz=$(stat -L -c %s "$f")
+  else
+    d="unreadable"; sz=""
+  fi
+  FILES_H+=$(printf '  %-12s %8s bytes  sha256 %s' "$n" "$sz" "$d")$'\n'
+  FILES_J+="$sep{\"name\":$(jstr "$n"),\"size\":$(jnum "$sz"),\"sha256\":$(jstr "$d")}"; sep=","
+done
+
+PROBLEMS=()
+CI=$(mktemp); OUT=$(mktemp); trap 'rm -f "$CI" "$OUT"' EXIT
+CERT_POOL=""; COUNTER=""; KESP=""
+if [ -r "$KEYS_DIR/node.cert" ]; then
+  if amaru pool cert inspect --cert "$KEYS_DIR/node.cert" >"$CI" 2>/dev/null; then
+    CERT_POOL=$(json_str pool_id "$CI"); COUNTER=$(json_num sequence_number "$CI"); KESP=$(json_num kes_period "$CI")
+  else
+    PROBLEMS+=("node.cert does not parse as an operational certificate")
+  fi
+else
+  PROBLEMS+=("node.cert missing or unreadable")
+fi
+[ -r "$KEYS_DIR/kes.skey" ] || PROBLEMS+=("kes.skey missing or unreadable")
+[ -r "$KEYS_DIR/vrf.skey" ] || PROBLEMS+=("vrf.skey missing or unreadable")
+
+REG_POOL=""; REG_NOTE="skipped"
+if [ "$SKIP_REG" = 0 ] && [ -r "$KEYS_DIR/vrf.skey" ]; then
+  memory_guard
+  EP=""; [ "$NET_KNOWN" = 1 ] && EP=$(slot_epoch "$(wall_slot)")
+  if [ -z "$EP" ]; then
+    REG_NOTE="unknown network: pass --skip-registration"; die2 "$REG_NOTE"
+  elif schedule_inspect "$EP" "$OUT"; then
+    REG_POOL=$(json_str pool_id "$OUT"); REG_NOTE="epoch $EP stake snapshot"
+  elif printf '%s' "$SCHED_ERR" | grep -q 'no pool matching'; then
+    REG_NOTE="no pool"; PROBLEMS+=("the VRF key matches no registered pool in epoch $EP's stake snapshot")
+  else
+    die2 "registration check: $SCHED_ERR"
+  fi
+fi
+
+CERT_HEX=""; [ -n "$CERT_POOL" ] && CERT_HEX=$(pool_hex "$CERT_POOL")
+if [ -n "$REG_POOL" ] && [ -n "$CERT_POOL" ] && [ "$REG_POOL" != "$CERT_POOL" ]; then
+  PROBLEMS+=("the VRF key is registered to $REG_POOL, but node.cert belongs to $CERT_POOL")
+fi
+if [ -n "$EXPECT" ]; then
+  EXP_HEX=$(pool_hex "$EXPECT")
+  if [ -z "$EXP_HEX" ]; then die2 "--expect-pool-id is neither a valid bech32 pool id nor 56 hex characters"; fi
+  if [ -z "$CERT_HEX" ] || [ "$EXP_HEX" != "$CERT_HEX" ]; then
+    PROBLEMS+=("expected pool $EXPECT, node.cert belongs to ${CERT_POOL:-nothing}")
+  fi
+fi
+
+if [ "$JSON" = 1 ]; then
+  pj=""; s=""; for p in "${PROBLEMS[@]}"; do pj+="$s$(jstr "$p")"; s=","; done
+  printf '{"script":"keys-check","node":%s,"status":"%s","files":[%s],"opcert":{"pool_id":%s,"pool_id_hex":%s,"counter":%s,"kes_period":%s},"registered_pool_id":%s,"registration":%s,"problems":[%s]}\n' \
+    "$(jstr "$NODE_NAME")" "$( [ ${#PROBLEMS[@]} -gt 0 ] && echo problem || echo ok)" "$FILES_J" \
+    "$(jstr "$CERT_POOL")" "$(jstr "$CERT_HEX")" "$(jnum "$COUNTER")" "$(jnum "$KESP")" "$(jstr "$REG_POOL")" "$(jstr "$REG_NOTE")" "$pj"
+else
+  echo "files in $KEYS_DIR:"; printf '%s' "$FILES_H"
+  echo "opcert: pool $CERT_POOL ($CERT_HEX), counter $COUNTER, KES start period $KESP"
+  echo "VRF key registered to: ${REG_POOL:-—} ($REG_NOTE)"
+  for p in "${PROBLEMS[@]}"; do echo "PROBLEM: $p"; done
+  [ ${#PROBLEMS[@]} -eq 0 ] && echo "keys consistent"
+fi
+[ ${#PROBLEMS[@]} -gt 0 ] && exit 1
+exit 0

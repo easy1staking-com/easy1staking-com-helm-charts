@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# tip-check [--ref host:port ...] [--max-lag-slots 300] [--json]
+. "${SCRIPTS_DIR:-/scripts}/_lib.sh"
+
+usage() {
+  cat <<'EOF'
+tip-check [--ref host:port ...] [--max-lag-slots 300] [--json]
+
+This node's tip (from `amaru peer probe 127.0.0.1:<port> --tip`) against the wall
+clock (built-in networks) and against reference relays: the chart's
+scripts.referencePeers plus any --ref given here. Lag is in slots (1 s each).
+
+Exit: 0 within --max-lag-slots of every reference, 1 further behind, 2 could not
+check (own tip unavailable, or nothing to compare with).
+EOF
+}
+
+MAXLAG=300; REFS=()
+read -r -a REFS <<< "$REFERENCE_PEERS"
+while [ $# -gt 0 ]; do
+  common_flag "$1" && { shift; continue; }
+  case "$1" in
+    --ref) need_value "$@"; REFS+=("$2"); shift 2 ;;
+    --max-lag-slots) need_value "$@"; MAXLAG=$2; shift 2 ;;
+    *) die2 "unknown argument: $1" ;;
+  esac
+done
+is_uint "$MAXLAG" || die2 "--max-lag-slots must be a whole number"
+
+own_tip
+OWN=$PROBE_SLOT
+[ -n "$OWN" ] || die2 "own tip unavailable on 127.0.0.1:$NODE_PORT ($PROBE_ERR)"
+
+BAD=0; COMPARED=0; OUT_H=""; OUT_J=""; sep=""
+if [ "$NET_KNOWN" = 1 ]; then
+  W=$(wall_slot); LAG=$((W - OWN)); COMPARED=1
+  [ "$LAG" -gt "$MAXLAG" ] && BAD=1
+  OUT_H+="  wall clock: slot $W, we are $LAG slots ($(dur "$LAG")) behind"$'\n'
+  OUT_J+="$sep{\"ref\":\"wall-clock\",\"slot\":$W,\"lag_slots\":$LAG}"; sep=","
+fi
+for r in "${REFS[@]}"; do
+  probe_tip "$r"
+  if [ -n "$PROBE_SLOT" ]; then
+    LAG=$((PROBE_SLOT - OWN)); COMPARED=1
+    [ "$LAG" -gt "$MAXLAG" ] && BAD=1
+    OUT_H+="  $r: slot $PROBE_SLOT, we are $LAG slots behind"$'\n'
+    OUT_J+="$sep{\"ref\":$(jstr "$r"),\"slot\":$PROBE_SLOT,\"lag_slots\":$LAG}"
+  else
+    OUT_H+="  $r: no answer ($PROBE_ERR)"$'\n'
+    OUT_J+="$sep{\"ref\":$(jstr "$r"),\"slot\":null,\"error\":$(jstr "$PROBE_ERR")}"
+  fi
+  sep=","
+done
+[ "$COMPARED" = 1 ] || die2 "no reference: unknown network and no reference relay answered (set scripts.referencePeers or pass --ref)"
+
+if [ "$JSON" = 1 ]; then
+  printf '{"script":"tip-check","node":%s,"status":"%s","own_tip_slot":%s,"max_lag_slots":%s,"references":[%s]}\n' \
+    "$(jstr "$NODE_NAME")" "$( [ "$BAD" = 1 ] && echo problem || echo ok)" "$OWN" "$MAXLAG" "$OUT_J"
+else
+  echo "node $NODE_NAME tip: slot $OWN"
+  printf '%s' "$OUT_H"
+  [ "$BAD" = 1 ] && echo "PROBLEM: more than $MAXLAG slots behind a reference"
+fi
+exit "$BAD"

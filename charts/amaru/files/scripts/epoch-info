@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# epoch-info [--json]
+. "${SCRIPTS_DIR:-/scripts}/_lib.sh"
+
+usage() {
+  cat <<'EOF'
+epoch-info [--json]
+
+Current epoch, slot in epoch, time to the boundary, and when the next epoch's
+leader schedule becomes fixed: 4k/f slots before the epoch ends, when the
+candidate nonce stops changing (Amaru still labels it SPECULATIVE until the
+epoch starts). From the wall clock; built-in networks only.
+
+Exit: 0, or 2 on a network whose constants are not built in.
+EOF
+}
+
+while [ $# -gt 0 ]; do
+  common_flag "$1" && { shift; continue; }
+  die2 "unknown argument: $1"
+done
+[ "$NET_KNOWN" = 1 ] || die2 "network $NETWORK has no built-in epoch constants"
+
+NOW=$(now); W=$(wall_slot); E=$(slot_epoch "$W")
+S0=$(epoch_start "$E"); S1=$(epoch_start $((E + 1)))
+IN=$((W - S0)); END_T=$(slot_time "$S1"); F=$(freeze_slot "$E"); FT=$(slot_time "$F")
+FIXED=0; [ "$W" -ge "$F" ] && FIXED=1
+
+if [ "$JSON" = 1 ]; then
+  printf '{"script":"epoch-info","node":%s,"status":"ok","network":%s,"slot":%s,"epoch":%s,"slot_in_epoch":%s,"epoch_length":%s,"epoch_ends_at":%s,"epoch_ends_in_seconds":%s,"next_schedule_fixed_from_slot":%s,"next_schedule_fixed_from":%s,"next_schedule_fixed":%s}\n' \
+    "$(jstr "$NODE_NAME")" "$(jstr "$NETWORK")" "$W" "$E" "$IN" "$EPOCH_LEN" "$(jstr "$(utc "$END_T")")" "$((END_T - NOW))" "$F" "$(jstr "$(utc "$FT")")" "$(jbool "$FIXED")"
+else
+  echo "$NETWORK epoch $E, slot $W, slot in epoch $IN of $EPOCH_LEN ($((IN * 100 / EPOCH_LEN))%)"
+  echo "epoch ends: $(utc "$END_T") (in $(dur $((END_T - NOW))))"
+  if [ "$FIXED" = 1 ]; then
+    echo "next epoch's leader schedule: fixed since $(utc "$FT") (slot $F); run: leader-schedule next"
+  else
+    echo "next epoch's leader schedule: fixed from $(utc "$FT") (slot $F), in $(dur $((FT - NOW)))"
+  fi
+fi
+exit 0

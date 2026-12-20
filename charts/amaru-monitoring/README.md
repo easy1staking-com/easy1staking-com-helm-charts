@@ -221,7 +221,12 @@ The chart includes comprehensive PrometheusRule alerts for monitoring Amaru node
 - `AmaruSyncStalled` - Block number not increasing (15m) - **Critical**
 - `AmaruLowBlockDensityWarning` - Block density below 4% (ideal is 5%) (30m)
 - `AmaruLowBlockDensityCritical` - Block density below 3% (30m) - **Critical**
-- `AmaruEpochTransitionDelay` - Stuck near epoch boundary (10m)
+
+There is no epoch-boundary alert. `AmaruEpochTransitionDelay` was removed in
+0.4.2: it compared `slotInEpoch` with a fixed 430000, so it fired on every
+healthy mainnet node in the last ~33 minutes of each epoch and could never fire
+on preview, whose epochs are 86400 slots. A node stuck at a rollover stops
+adding blocks, which `AmaruSyncStalled` already catches.
 
 **Observability (Warning)**
 - `AmaruMetricsMissing` - No metrics in Prometheus (5m)
