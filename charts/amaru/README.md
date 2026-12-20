@@ -59,6 +59,12 @@ helm install amaru ./charts/amaru -f ./charts/amaru/values-mainnet.yaml
 The chart renders a complete working relay out of the box. Switching network is
 only the `network` value; the three presets contain nothing else.
 
+## Upgrading to 0.0.1-alpha.29: readiness without connecting
+
+`0.0.1-alpha.29` replaces the tcp-connect readiness probe with one that checks
+for the listening socket, so Amaru no longer logs a WARN for every probe. See
+*Health checks*. Timings and meaning are unchanged; each node restarts once.
+
 ## Upgrading to 0.0.1-alpha.28: optional historical blocks
 
 `0.0.1-alpha.28` adds `config.historicalBlocks` (and `nodes[].historicalBlocks`),
@@ -1064,10 +1070,18 @@ If you do change it, change `amaru-monitoring` in the same commit.
 
 ## Health checks
 
-The chart sets a **readiness** probe (tcp connect on the p2p port) and
-deliberately **no liveness probe**. Amaru has no HTTP health endpoint, and a
-liveness probe would restart-loop a node during a long bootstrap or replay.
-Readiness reports "listening" without ever killing a syncing node.
+The chart sets a **readiness** probe and deliberately **no liveness probe**.
+Amaru has no HTTP health endpoint, and a liveness probe would restart-loop a
+node during a long bootstrap or replay. Readiness reports "listening" without
+ever killing a syncing node.
+
+The probe reads the pod's own socket table: it is ready when `/proc/net/tcp`
+or `/proc/net/tcp6` holds a LISTEN socket on the node's p2p port. It never
+connects. Before `0.0.1-alpha.29` it was a tcp connect, which opened and closed
+a connection without sending a byte, and Amaru logged every probe as `WARN
+mux.failed … unexpected end of file` followed by `connection.child_died`, on
+every node, every 30 seconds. Upgrading changes the pod template, so each node
+restarts once.
 
 **A rollout that never becomes Ready needs the pod deleted by hand.** The
 StatefulSet uses the Kubernetes default `podManagementPolicy: OrderedReady` with
