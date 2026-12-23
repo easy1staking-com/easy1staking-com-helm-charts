@@ -3,6 +3,16 @@ entries:
   amaru:
   - apiVersion: v2
     appVersion: v10.11.20261204
+    created: "2026-12-23T16:25:04.757413655Z"
+    description: A Helm chart for the Amaru Cardano node (relay)
+    digest: 0189063ec6203cc7e25b9a228f1e4438af3c316a1446e4848e65eea39f8e9be6
+    name: amaru
+    type: application
+    urls:
+    - https://github.com/easy1staking-com/easy1staking-com-helm-charts/releases/download/amaru-0.0.1-alpha.31/amaru-0.0.1-alpha.31.tgz
+    version: 0.0.1-alpha.31
+  - apiVersion: v2
+    appVersion: v10.11.20261204
     created: "2026-12-20T21:49:29.691911096Z"
     description: A Helm chart for the Amaru Cardano node (relay)
     digest: f0c5f9762a8227d473daeffe9b02690203e45faf29bf05a503818b7dc797f209
@@ -1659,4 +1669,4 @@ entries:
     urls:
     - https://github.com/easy1staking-com/easy1staking-com-helm-charts/releases/download/sundae-scooper-v2-0.1.0-alpha.1/sundae-scooper-v2-0.1.0-alpha.1.tgz
     version: 0.1.0-alpha.1
-generated: "2026-12-20T21:49:29.922719189Z"
+generated: "2026-12-23T16:25:04.758083382Z"
