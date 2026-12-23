@@ -91,6 +91,14 @@ PSTAKE=$(json_num pool_stake "$OUT")
 mapfile -t SLOTS < <(schedule_slots "$OUT")
 [ -n "$EPOCH" ] || die2 "could not parse schedule inspect output"
 
+# PAST: leader slots already behind the wall clock, to compare with the blocks
+# the pool minted in the epoch. Empty when the wall clock is unknown.
+PAST=""
+if [ -n "$WALL" ]; then
+  PAST=0
+  for s in "${SLOTS[@]}"; do [ "$s" -le "$WALL" ] && PAST=$((PAST + 1)); done
+fi
+
 NEXT=""
 if [ -n "$WALL" ]; then
   for s in "${SLOTS[@]}"; do [ "$s" -gt "$WALL" ] && { NEXT=$s; break; }; done
@@ -99,17 +107,18 @@ fi
 if [ "$JSON" = 1 ]; then
   printf '{"script":"leader-schedule","node":%s,"status":"ok","epoch":%s,"pool_id":%s,"share":%s,"active_stake":%s,"pool_stake":%s,' \
     "$(jstr "$NODE_NAME")" "$EPOCH" "$(jstr "$POOL")" "$(jstr "$SHARE")" "$(jnum "$ACTIVE")" "$(jnum "$PSTAKE")"
-  printf '"nonce_frozen_speculative":%s,"slot_count":%s,' "$(jbool "$FROZEN")" "${#SLOTS[@]}"
+  printf '"nonce_frozen_speculative":%s,"slot_count":%s,"past_count":%s,' "$(jbool "$FROZEN")" "${#SLOTS[@]}" "$(jnum "$PAST")"
   if [ -n "$NEXT" ]; then
     printf '"next_slot":%s,"next_slot_time":%s,"next_slot_in_seconds":%s,' "$NEXT" "$(jstr "$(utc "$(slot_time "$NEXT")")")" "$(( $(slot_time "$NEXT") - NOW ))"
   else
     printf '"next_slot":null,'
   fi
   printf '"slots":['
-  sep=""
+  sep=""; i=0
   for s in "${SLOTS[@]}"; do
+    i=$((i + 1))
     if [ "$NET_KNOWN" = 1 ]; then t=$(jstr "$(utc "$(slot_time "$s")")"); else t=null; fi
-    printf '%s{"slot":%s,"time":%s}' "$sep" "$s" "$t"; sep=","
+    printf '%s{"n":%s,"slot":%s,"time":%s}' "$sep" "$i" "$s" "$t"; sep=","
   done
   printf ']}\n'
   exit 0
@@ -120,16 +129,23 @@ if [ -n "$FROZEN" ]; then
   echo "!! NEXT EPOCH: the nonce is frozen, but Amaru still calls it SPECULATIVE until the epoch starts."
   echo "!! A fork across the freeze point could still change it. Re-check after the boundary."
 fi
+N=${#SLOTS[@]}; W=${#N}; i=0
 for s in "${SLOTS[@]}"; do
+  i=$((i + 1))
   if [ "$NET_KNOWN" = 1 ]; then
     t=$(slot_time "$s"); mark=""
     [ "$t" -le "$NOW" ] && mark="  (past)"
     [ "$s" = "$NEXT" ] && mark="  <- next"
-    printf '  slot %s  %s%s\n' "$s" "$(utc "$t")" "$mark"
+    printf '  #%*d/%d  slot %s  %s%s\n' "$W" "$i" "$N" "$s" "$(utc "$t")" "$mark"
   else
-    printf '  slot %s\n' "$s"
+    printf '  #%*d/%d  slot %s\n' "$W" "$i" "$N" "$s"
   fi
 done
+# Only for an epoch that has started: for the next one PAST is always 0.
+if [ -n "$PAST" ] && [ -n "$CUR" ] && [ "$EPOCH" -le "$CUR" ]; then
+  if [ "$EPOCH" -lt "$CUR" ]; then w="the epoch is over"; else w="so far"; fi
+  echo "past leader slots: $PAST of $N ($w). Blocks the pool minted in epoch $EPOCH should equal $PAST, less slot or height battles lost (a normal, occasional loss) and slots missed (a fault)."
+fi
 if [ -n "$NEXT" ]; then
   echo "next leader slot: $NEXT at $(utc "$(slot_time "$NEXT")"), in $(dur $(( $(slot_time "$NEXT") - NOW )))"
 elif [ -n "$WALL" ]; then

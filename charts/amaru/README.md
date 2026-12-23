@@ -59,6 +59,13 @@ helm install amaru ./charts/amaru -f ./charts/amaru/values-mainnet.yaml
 The chart renders a complete working relay out of the box. Switching network is
 only the `network` value; the three presets contain nothing else.
 
+## Upgrading to 0.0.1-alpha.31: numbered leader slots
+
+`0.0.1-alpha.31` changes only `leader-schedule`: slots are numbered, it prints
+how many are past, and `--json` adds `past_count` and a per-slot `n`. Only the
+scripts ConfigMap changes; no pod restarts, and the running pods see the new
+script within about a minute.
+
 ## Upgrading to 0.0.1-alpha.30: operator scripts
 
 `0.0.1-alpha.30` mounts eight read-only operator scripts at `/scripts` in every
@@ -1126,7 +1133,7 @@ kubectl exec <pod> -c amaru -- bash /scripts/<name> --help
 
 | Script | Answers | Needs |
 |---|---|---|
-| `leader-schedule [current\|next\|<epoch>]` | this pool's leader slots, in UTC, and time to the next one | block producer |
+| `leader-schedule [current\|next\|<epoch>]` | this pool's leader slots, numbered, in UTC; how many are past (compare with blocks minted), and time to the next one | block producer |
 | `safe-to-restart [--min-minutes 10] [--margin-minutes 2]` | is the next leader slot far enough away; if not, when it is safe again and how long that window lasts | block producer (a relay always says safe) |
 | `kes-status [--warn-days 14]` | KES period, opcert counter, periods left, expiry in UTC | block producer |
 | `keys-check [--expect-pool-id <id>] [--skip-registration]` | what is in `/keys` (name, size, sha256), the opcert's pool, and the pool the VRF key is registered to | block producer |
